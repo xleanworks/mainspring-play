@@ -4,7 +4,7 @@
 // Incrementing CACHE_VERSION will kick off the install event and force
 // previously cached resources to be updated from the network.
 /** @type {string} */
-const CACHE_VERSION = '1792203627|12548289';
+const CACHE_VERSION = '1794716947|13937567';
 /** @type {string} */
 const CACHE_PREFIX = 'Mainspring-sw-cache-';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
