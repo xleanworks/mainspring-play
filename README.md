@@ -5,6 +5,6 @@ or the town below falls apart. Run and jump across the gears, keep the rust
 beetles off, and rewire gear ratios to power your defenses. Twelve hours to
 save the clock.
 
-Playable web build (Godot 4.3, nothreads export). Phone-first: play with one
+Playable web build (pure canvas, no engine download). Phone-first: play with one
 thumb, touch works on desktop with a mouse too.
-Live build: Nov 15 2026, export of xleanworks/mainspring@79f0091 (s930), index.pck 254,832 B. Gate: suite 742/0, real-touch full-hour legs win 40.4s / loss 26.0s, independent critic 8.5/10. Touch verified in a mobile-emulated browser, not a physical phone.
+Live build: Nov 26 2026, export of xleanworks/mainspring@fc960f4 (s1206). Gate: test suite 767/0, real-touch full-hour drive legs win + loss (hasTouch, emulated), load ~0.8 s and frame p50 ~17 ms measured, independent full-game critic 9/10 (Nov 26) with no open blocker. Touch verified in a mobile-emulated browser, not a physical phone.
