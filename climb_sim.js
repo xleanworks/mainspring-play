@@ -114,7 +114,7 @@
           b.state = 'flung'; this.flings++; const o = fromAngle(b.a), sv = m.surfaceVelocity(b.gear, b.a);
           b.vel = { x: sv.x * 1.4 + o.x * 160, y: sv.y * 1.4 + o.y * 160 }; continue;
         }
-        if (this.stompedBy(m, b)) { b.state = 'stomped'; this.stomps++; window.__TRIP=window.__TRIP||[];if(window.__TRIP.length<600)window.__TRIP.push(['st',+this.t.toFixed(2),b.gear]); m.vel = { x: m.vel.x, y: -m.jumpSpeed * this.bounce }; continue; }
+        if (this.stompedBy(m, b)) { b.state = 'stomped'; this.stomps++; if(typeof window!=='undefined'){window.__TRIP=window.__TRIP||[];if(window.__TRIP.length<600)window.__TRIP.push(['st',+this.t.toFixed(2),b.gear]);} m.vel = { x: m.vel.x, y: -m.jumpSpeed * this.bounce }; continue; }
         if (b.chew > 0 && this.jammedBy < 0) {
           b.chewT += dt;
           while (b.chewT >= b.chew && this.jammedBy < 0 && this.t - this.lastBiteT >= this.minBiteGap) {
@@ -181,7 +181,7 @@
         if (this.mechGripRpm > 0 && m.onGear >= 0 && Math.abs(m.train.rpm(m.onGear)) >= this.mechGripRpm) return false;  // s218: no grip, no tap
         if (b.state !== 'alive' || m.onGear !== b.gear) continue;
         if (Math.hypot(p.x - b.pos.x, p.y - b.pos.y) > this.tapReach) continue;
-        b.state = 'stomped'; this.stomps++; window.__TRIP=window.__TRIP||[];if(window.__TRIP.length<600)window.__TRIP.push(['ts',+this.t.toFixed(2),b.gear]); return true; }
+        b.state = 'stomped'; this.stomps++; if(typeof window!=='undefined'){window.__TRIP=window.__TRIP||[];if(window.__TRIP.length<600)window.__TRIP.push(['ts',+this.t.toFixed(2),b.gear]);} return true; }
       return false;
     }
     stompedBy(m, b) {
@@ -328,7 +328,7 @@
         if (!p || p.fired || this.clock < p.beat) continue;
         this.slots[i] = null;
         if (p.act.kind === 'stomp') { for (const b of this.rust.beetles) if (b.state === 'alive' && b.gear === p.act.gear) { b.state = 'stomped'; this.rust.stomps++; } }  // s1129: a drum stomp drops every beetle standing on the pinned gear, chewing or not (five pins on gear1 killed nothing while it rested between bites)
-        else { const built = this.lv.teeth[p.act.gear], nt = Math.min(built, this.train.teeth[p.act.gear] + 4);if (nt !== this.train.teeth[p.act.gear]) {const prev = this.train.teeth[p.act.gear];this.train.setTeeth(p.act.gear, nt); this.relayout();let bad = false;if (this.mechGripRpm > 0 && this.mech && this.mech.gearPos) { for (let k = 0; k < this.mech.gearPos.length; k++) { if (Math.abs(this.train.rpm(k)) >= this.mechGripRpm) { bad = true; break; } } }if (bad) { this.train.setTeeth(p.act.gear, prev); this.relayout(); }}this.rate = this.lv.clockRate(this.train); }
+        else { const built = this.lv.teeth[p.act.gear], nt = Math.min(built, this.train.teeth[p.act.gear] + 4);if (nt !== this.train.teeth[p.act.gear]) {this.train.setTeeth(p.act.gear, nt); this.relayout();}this.rate = this.lv.clockRate(this.train); }  // s1211: drum pin fires are engine-true now (core/drum.gd:143 has no grip revert); the s1157 fire-time guard was an over-port of the s1052 tap-level refusal, which stays
         this.firedLog.push({ clock: +this.clock.toFixed(2), kind: p.act.kind, gear: p.act.gear });
       }
     }

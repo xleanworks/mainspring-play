@@ -1,12 +1,12 @@
 <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <title>mainspring canvas spike</title><style>html,body{margin:0;height:100%;background:#1b1714;overflow:hidden;touch-action:none}canvas{display:block;margin:0 auto}</style></head>
-<body><canvas id="c"></canvas><script src="gear_train.js"></script><script src="mechanic.js"></script><script src="climb_sim.js"></script><script src="bot.js"></script><script src="sfx.js"></script><script src="hours.js"></script><script>
+<body><canvas id="c"></canvas><script src="gear_train.js"></script><script src="mechanic.js"></script><script src="climb_sim.js"></script><script src="bot.js"></script><script src="sfx.js"></script><script src="hours.js"></script><script src="night.js"></script><script>
 // s138: the spike now runs the ported GearTrain + Mechanic on hour one's real layout (?hour=N).
 const C=document.getElementById('c'),X=C.getContext('2d');const W=390,H=844;let s=1,VIG=null,PXS=null,FOGL=null;
 let WIDE=false,OX=0,WEFF=W;function fit(){const d=devicePixelRatio||1;WIDE=innerWidth>=700&&innerHeight>0&&innerWidth/innerHeight>=1.15;if(WIDE){s=innerHeight/H;WEFF=innerWidth/s;OX=(WEFF-W)/2}else{OX=0;WEFF=W;s=Math.min(innerWidth/W,innerHeight/H)}C.style.width=WEFF*s+'px';C.style.height=H*s+'px';C.width=WEFF*s*d;C.height=H*s*d;X.setTransform(s*d,0,0,s*d,OX*s*d,0)}
 addEventListener('resize',fit);fit();
 const INK='#1b1714',BRASS='#d9b45f',BL='#f0d680',BD='#6f531f',CREAM='#e8d9a8',STEEL='#5d6a70',WALLC='#2a231d',DANGER='#d9452a',RUST_EDGE='#b8642e';// s143: Godot climb.gd palette
-const Q=new URLSearchParams(location.search),hn=+(Q.get('hour')||1);window.__PROBE=Q.has('probe'),h=MS_HOURS[hn-1];
+const Q=new URLSearchParams(location.search),hn=+(Q.get('hour')||1),NK=Math.max(0,+(Q.get('night')||0)),RKEY=NK>0?hn*16+NK:hn;window.__PROBE=Q.has('probe'),h=MSNIGHT_PACK(hn,NK);
 // s149 s73 parity: per-hour best strike time and win count on the device only (localStorage, no backend).
 const msRecords=(function(){let r={best:{},wins:{}};try{const s=JSON.parse(localStorage.getItem('mainspring-records')||'{}');if(s&&s.best)r.best=s.best;if(s&&s.wins)r.wins=s.wins}catch(e){}
  function save(){try{localStorage.setItem('mainspring-records',JSON.stringify(r))}catch(e){}}
@@ -17,7 +17,7 @@ if(location.search.indexOf('drive=1')>=0){const m1=location.search.match(/seedbe
 // s141 drive mode (?drive=1): lockstep like climb.gd. Frames advance only up to window.msGrant (1/60 s each);
 // input still comes only from the touch pads and taps. With the pilot on (default; ?pilot=0 off) the page
 // publishes the next input in window.msState for a browser driver to send as real touch events.
-window.__jserrs=window.__jserrs||[];const DRIVE=Q.get('drive')==='1',POLL=Q.get('drivepoll')==='1',PILOT=DRIVE&&Q.get('pilot')!=='0' ,PATROL=Q.get('patrol')!=='0',NOREMESH=Q.get('noremesh')==='1';let consumed=0,jumps=0,taps=0,seq=0,hint=[0,false,600],tapHint=[-1,-1],pilot=null,toGoal=false,refused={},refusedCd={},woundT=-1,idlerDone=false,h8cool=0,h9cool=0,windFull=false,hourRemeshed=false,lastDrumTap=-9,drumLatch=false,drumFails=0,wedgedT=-9,fireSeen=0;
+window.__jserrs=window.__jserrs||[];const DRIVE=Q.get('drive')==='1',POLL=Q.get('drivepoll')==='1',AUTO=Q.get('autobot')==='1',PILOT=(DRIVE||AUTO)&&Q.get('pilot')!=='0' ,PATROL=Q.get('patrol')!=='0',NOREMESH=Q.get('noremesh')==='1';let consumed=0,jumps=0,taps=0,seq=0,hint=[0,false,600],tapHint=[-1,-1],pilot=null,toGoal=false,refused={},refusedCd={},woundT=-1,idlerDone=false,h8cool=0,h9cool=0,windFull=false,hourRemeshed=false,lastDrumTap=-9,drumLatch=false,drumFails=0,wedgedT=-9,fireSeen=0;
 // s208: hour-eleven pilot - the verified commute (tools/h11_commute.js) as a touch-script
 let h11ST=null;const H11LEGS=[{type:'gear',g:0,th:-2.31,fr:1},{type:'gear',g:1,th:-0.88,fr:1},{type:'gear',g:2,th:-2.14,fr:1,wall:1},{type:'ledge',L:0,x:352,fr:-1,holdS:0.85},{type:'gear',g:3,th:-0.98,fr:1}];
 function h11Nav(){if(m.onLedge>=0)return H11LEGS.findIndex(l=>l.type==='ledge'&&l.L===m.onLedge);return H11LEGS.findIndex(l=>l.type==='gear'&&l.g===m.onGear)}
@@ -57,7 +57,7 @@ let sim=new MSC.Hour(lv,h),g=sim.train,m=sim.mech;
 {const pp=(Q.get('place')||'').split(':');const gi=+pp[0];if(pp[0]!==''&&gi>=0&&gi<m.gearPos.length)m.placeOn(gi,pp[1]?+pp[1]:undefined);}const lay={get pos(){return m.gearPos},get r(){return m.gearR}};
 const ang=g.teeth.map(()=>0);window.__sim=()=>sim;
 
-function pilotPlan(){pilot=new MSB.Bot();pilot.blockedAlways=!!(h.barrel_slots&&sim.slots);if(h.barrel_slots)pilot.blocked=['14>1'];if(window.__PROBE){const _d=pilot.decide.bind(pilot),_p=pilot.plan.bind(pilot);window.__DC=[];pilot.decide=(mm,dt,sub,rust)=>{const q0=pilot.scriptQ.length,c=mm.node(),a=_d(mm,dt,sub,rust);if(window.__DC.length<800)window.__DC.push([+mm.t.toFixed(2),c,q0,pilot.committedTo,pilot.scriptQ.length,a[0]]);return a};pilot.plan=(mm,s2,to)=>{const ok=_p(mm,s2,to);window.__PLAN=window.__PLAN||[];if(window.__PLAN.length<300)window.__PLAN.push(['p',+mm.t.toFixed(2),s2,to,ok?1:0]);return ok};}if(h.rope&&h.early_strike_s){h11ST={ph:'start',li:-1,flightRun:1,flightHold:99,jumpT:0,walkDir:0,lastTh:9,stallN:0,pulled:0};pilot={plan:()=>true,decide:h11Decide,scriptQ:[]};toGoal=true;return}refused={};woundT=-1;idlerDone=false;toGoal=pilot.plan(m,m.node(),lv.goal);if(!toGoal)for(const k in h.pilot_remesh)if(pilot.plan(m,m.node(),+k))break}
+function pilotPlan(){pilot=new MSB.Bot();pilot.blockedAlways=!!(h.barrel_slots&&sim.slots);if(h.barrel_slots)pilot.blocked=['14>1'];if(window.__PROBE){const _d=pilot.decide.bind(pilot),_p=pilot.plan.bind(pilot);window.__DC=[];pilot.decide=(mm,dt,sub,rust)=>{const q0=pilot.scriptQ.length,c=mm.node(),a=_d(mm,dt,sub,rust);if(window.__DC.length<800)window.__DC.push([+mm.t.toFixed(2),c,q0,pilot.committedTo,pilot.scriptQ.length,a[0]]);return a};pilot.plan=(mm,s2,to)=>{const ok=_p(mm,s2,to);window.__PLAN=window.__PLAN||[];if(window.__PLAN.length<300)window.__PLAN.push(['p',+mm.t.toFixed(2),s2,to,ok?1:0,(new Error().stack.split('\n')[2]||'').trim()]);return ok};}if(h.rope&&h.early_strike_s){h11ST={ph:'start',li:-1,flightRun:1,flightHold:99,jumpT:0,walkDir:0,lastTh:9,stallN:0,pulled:0};pilot={plan:()=>true,decide:h11Decide,scriptQ:[]};toGoal=true;return}refused={};woundT=-1;idlerDone=false;toGoal=pilot.plan(m,m.node(),lv.goal);if(!toGoal)for(const k in h.pilot_remesh)if(pilot.plan(m,m.node(),+k))break}
 let airN=0; // s1078: frames the pilot mech has been deep-airborne
 function nextHint(){tapHint=[-1,-1];const __ms=sim?sim.rust.beetles:[],__minD=__ms.reduce((q,b)=>b.state==='alive'?Math.min(q,g.teeth[b.gear]-g.jamThreshold[b.gear]):q,1e9),__wwNow=sim&&!sim.wound&&(h.hour_seconds-sim.clock)/Math.max(sim.rate,0.01)<=15;const pr=NOREMESH?{}:h.pilot_remesh,i=m.onGear,H8=PATROL&&h.handMin!==undefined&&h.handMin>=0,H9=PATROL&&h.rust_respawn_s!==undefined,H11=PILOT&&h.rope&&h.early_strike_s,HBAND=h.band_lo>0&&h.transplant_keeps_chew,HD=PATROL&&h.barrel_slots&&sim.slots;if(window.__DR&&window.__DR.length<200&&m&&sim&&m.onGear===sim.barrelGear&&!sim.writeReq){const k=Math.floor(sim.t);if(nextHint._lg!==k){nextHint._lg=k;window.__DR.push(['bg',+sim.t.toFixed(2),pilot?pilot.scriptQ.length:-9,m.pinned||0,m.node(),sim.slots?sim.slots.filter(x=>x!==null).length:-1,+(sim.t-lastDrumTap).toFixed(1)]);}}if(m&&sim){const cg=m.onGear;if(window.__lastG!==undefined&&window.__lastG!==cg){window.__TRIP=window.__TRIP||[];if(window.__TRIP.length<600)window.__TRIP.push(['mv',+sim.t.toFixed(2),window.__lastG,cg]);}window.__lastG=cg;}if(window.__PROBE&&m&&sim&&(!nextHint._rk||sim.t-nextHint._rk>=1)){nextHint._rk=sim.t;window.__RUST=window.__RUST||[];if(window.__RUST.length<150)window.__RUST.push([+sim.t.toFixed(2),m.onGear,sim.rust.beetles.filter(b=>b.state==='alive').map(b=>b.gear+':'+(g.teeth[b.gear]-g.jamThreshold[b.gear]).toFixed(0)).join('|')])}if(pilot&&pilot.scriptQ.length&&m&&sim&&m.onGear>=0&&!sim.writeReq&&sim.slots&&sim.slots.findIndex(x=>x===null)>=0&&sim.rust.beetles.some(b=>b.state==='alive'&&b.chew>=0&&(b.chew>0||b.rust>0.35)&&(g.teeth[b.gear]-g.jamThreshold[b.gear])<14)&&!(pilot.goal>=0&&sim.rust.beetles.some(b2=>b2.state==='alive'&&b2.gear===pilot.goal&&b2.rust>=0.35))&&sim.t-lastDrumTap>=9&&!(__wwNow&&__minD>=8)){pilot.scriptQ.length=0;drumLatch=false;lastDrumTap=sim.t;window.__DR=window.__DR||[];if(window.__DR.length<200)window.__DR.push(['iv',+sim.t.toFixed(2),m.onGear]);}if(pilot&&pilot.scriptQ.length&&m&&sim&&m.onGear===sim.barrelGear&&!sim.writeReq){const K=window.s1116K=window.s1116K||{};if(K.n===m.node()&&K.q===pilot.scriptQ.length){if(sim.t-K.t>2){pilot.scriptQ.length=0;window.__DR=window.__DR||[];if(window.__DR.length<200)window.__DR.push(['uk',+sim.t.toFixed(2),m.node(),K.q]);}}else{K.n=m.node();K.q=pilot.scriptQ.length;K.t=sim.t;}}if(window.__DC&&window.__DC.length<900&&HD&&(i===sim.barrelGear||sim.writeReq||lastDrumTap>sim.t-3))window.__DC.push(['dbg',+sim.t.toFixed(2),i,(m.onGear>=0?+Math.abs(m.train.rpm(m.onGear)).toFixed(2):'-'),sim.writeReq?1:0,sim.slots.findIndex(x=>x===null),+(sim.t-lastDrumTap).toFixed(1),sim.rust.beetles.filter(b=>b.state==='alive').map(b=>b.gear+':'+b.chew+':'+(g.teeth[b.gear]-g.jamThreshold[b.gear])).join('|')+' w'+(sim.written||0)+' a'+(sim.writeAborts?(sim.writeAborts.fell+'/'+sim.writeAborts.crushed+'/'+sim.writeAborts.left):'-')+' wt'+(sim.writeReq?sim.writeT.toFixed(2):'-')]);
  if(!pilot||sim.result!=='running')hint=[0,false,600];
@@ -72,12 +72,12 @@ if(h.wind_decay_s&&sim.wind>=0.999)windFull=true;// s200: the re-wind beat - onc
 // (0.6 = ~15 s of wind at decay 26) and no front is within 7 s of failing; a critical
 // front is fought first, the wind holds that long. Standing on the key at the strike
 // keeps the wind up, so the endgame is the re-wind beat by construction.
-if(!sim.wound&&sim.clock>=46)dest=lv.goal;else if(h.wind_decay_s?(!windFull||(sim.wind<0.6&&(!worst||bestD>=7))):!sim.wound)dest=lv.goal;else if(worst&&worst.gear!==i)dest=worst.gear;if(window.__DC&&window.__DC.length<900)window.__DC.push(['b0',+sim.t.toFixed(2),i,lv.goal,pilot.scriptQ.length,refused[i]?1:0,sim.wound?1:0]);if(m.pinned>0.12&&!sim.writeReq){const a=pilot.decide(m,1/60,1);hint=[a[0],a[1],1];if(window.__DC&&window.__DC.length<900)window.__DC.push(['s0p',+sim.t.toFixed(2),i,+m.pinned.toFixed(2)])}else if(dest===i||(i<0&&dest===lv.goal)){hint=[0,false,120];if(window.__DC&&window.__DC.length<900)window.__DC.push(['s0',+sim.t.toFixed(2),i,dest,worst?worst.gear:-1,sim.wound?1:0,refused[i]?1:0,+(h9cool||0).toFixed(2)])}else if(i>=0&&dest!==i){if(sim.t>h9cool&&!refused[i]){if(window.__DC&&window.__DC.length<900)window.__DC.push(['p1',+sim.t.toFixed(2),i,dest]);if(!pilot.plan(m,i,dest))h9cool=sim.t+2}else{hint=[0,false,120];if(window.__DC&&window.__DC.length<900)window.__DC.push(['s1',+sim.t.toFixed(2),i,dest,worst?worst.gear:-1,sim.wound?1:0,refused[i]?1:0,+(h9cool||0).toFixed(2)])}}}else if(!pilot.scriptQ.length&&(HBAND||HD)){if(window.__DC&&window.__DC.length<900)window.__DC.push(['b2',+sim.t.toFixed(2),i,HBAND?1:0,HD?1:0]);const miss=Object.keys(pr).map(Number).filter(k=>g.teeth[k]!==pr[k]);let dest=i>=0?i:lv.goal;if(miss.length){miss.sort((a,b)=>g.teeth[a]-g.teeth[b]);dest=miss[0]}else if(!sim.wound)dest=lv.goal;if(window.__DC&&window.__DC.length<900)window.__DC.push(['b2d',+sim.t.toFixed(2),i,dest,pilot.goal]);if(i>=0&&dest!==i&&sim.t>h8cool&&!refused[i]&&!pilot.plan(m,i,dest))h8cool=sim.t+2}else if((window.__DC&&window.__DC.length<900&&window.__DC.push(['b3c',+sim.t.toFixed(2),i,lv.goal,pilot.scriptQ.length,refused[i]?1:0]),!pilot.scriptQ.length&&i>=0&&i!==lv.goal&&!refused[i])){if(true){const _need=Object.keys(pr).map(Number).find(k=>g.teeth[k]!==pr[k]);const _dest=(_need!==undefined&&_need!==i)?_need:lv.goal;if(_need===undefined)pilot.plan(m,i,lv.goal);else if(_need!==i){if(!pilot.plan(m,i,_need))h8cool=sim.t+2}}else pilot.plan(m,i,lv.goal)}else if(!pilot.scriptQ.length&&i>=0&&i!==lv.goal&&!refused[i])pilot.plan(m,i,lv.goal);if(window.__DC&&window.__DC.length<900&&!pilot.scriptQ.length&&i>=0)window.__DC.push(['f',+sim.t.toFixed(2),i,refused[i]?1:0,+(h9cool||0).toFixed(2),+(h8cool||0).toFixed(2),sim.wound?1:0,lv.goal]);const a=pilot.decide(m,1/60,1);hint=[a[0],a[1],1]}const __air=(m.node()<0&&m.onGear<0&&m.onLedge<0);airN=__air?airN+1:0;if(hint[1]&&__air&&airN>15)hint[1]=false;  // s1096: frame coalescer ate the whole queued script (all same-run frames shifted away): live applied only the jump frame + one run frame, then decided from an airborne state with an empty queue while the sim replay uses every frame
+if(!sim.wound&&sim.clock>=46)dest=lv.goal;else if(h.wind_decay_s?(!windFull||(sim.wind<0.6&&(!worst||bestD>=7))):!sim.wound)dest=lv.goal;else if(worst&&worst.gear!==i)dest=worst.gear;if(window.__DC&&window.__DC.length<900)window.__DC.push(['b0',+sim.t.toFixed(2),i,lv.goal,pilot.scriptQ.length,refused[i]?1:0,sim.wound?1:0]);if(m.pinned>0.12&&!sim.writeReq){const a=pilot.decide(m,1/60,1);hint=[a[0],a[1],1];if(window.__DC&&window.__DC.length<900)window.__DC.push(['s0p',+sim.t.toFixed(2),i,+m.pinned.toFixed(2)])}else if(dest===i||(i<0&&dest===lv.goal)){hint=[0,false,120];if(window.__DC&&window.__DC.length<900)window.__DC.push(['s0',+sim.t.toFixed(2),i,dest,worst?worst.gear:-1,sim.wound?1:0,refused[i]?1:0,+(h9cool||0).toFixed(2)])}else if(i>=0&&dest!==i){if(sim.t>h9cool&&!refused[i]){if(window.__DC&&window.__DC.length<900)window.__DC.push(['p1',+sim.t.toFixed(2),i,dest]);if(!pilot.plan(m,i,dest))h9cool=sim.t+2}else{hint=[0,false,120];if(window.__DC&&window.__DC.length<900)window.__DC.push(['s1',+sim.t.toFixed(2),i,dest,worst?worst.gear:-1,sim.wound?1:0,refused[i]?1:0,+(h9cool||0).toFixed(2)])}}}else if(!pilot.scriptQ.length&&(HBAND||HD)){if(window.__DC&&window.__DC.length<900)window.__DC.push(['b2',+sim.t.toFixed(2),i,HBAND?1:0,HD?1:0]);const miss=Object.keys(pr).map(Number).filter(k=>g.teeth[k]!==pr[k]);let dest=i>=0?i:lv.goal;if(miss.length){miss.sort((a,b)=>g.teeth[a]-g.teeth[b]);dest=miss[0]}else if(!sim.wound)dest=lv.goal;if(window.__DC&&window.__DC.length<900)window.__DC.push(['b2d',+sim.t.toFixed(2),i,dest,pilot.goal]);if(i>=0&&dest!==i&&sim.t>h8cool&&!refused[i]&&!pilot.plan(m,i,dest))h8cool=sim.t+2}else if((window.__DC&&window.__DC.length<900&&window.__DC.push(['b3c',+sim.t.toFixed(2),i,lv.goal,pilot.scriptQ.length,refused[i]?1:0]),!pilot.scriptQ.length&&i>=0&&i!==lv.goal&&!refused[i])){if(true){const _need=Object.keys(pr).map(Number).find(k=>g.teeth[k]!==pr[k]);const _dest=(_need!==undefined&&_need!==i)?_need:lv.goal;if(_need===undefined)pilot.plan(m,i,lv.goal);else if(_need!==i){if(!pilot.plan(m,i,lv.goal)&&!pilot.plan(m,i,_need))h8cool=sim.t+2}else{if(!pilot.plan(m,i,lv.goal)){const _o=Object.keys(pr).map(Number).find(k=>k!==i&&g.teeth[k]!==pr[k]);if(!(_o!==undefined&&pilot.plan(m,i,_o)))h8cool=sim.t+2}}}else pilot.plan(m,i,lv.goal)}else if(!pilot.scriptQ.length&&i>=0&&i!==lv.goal&&!refused[i])pilot.plan(m,i,lv.goal);if(window.__DC&&window.__DC.length<900&&!pilot.scriptQ.length&&i>=0)window.__DC.push(['f',+sim.t.toFixed(2),i,refused[i]?1:0,+(h9cool||0).toFixed(2),+(h8cool||0).toFixed(2),sim.wound?1:0,lv.goal]);const a=pilot.decide(m,1/60,1);hint=[a[0],a[1],1]}const __air=(m.node()<0&&m.onGear<0&&m.onLedge<0);airN=__air?airN+1:0;if(hint[1]&&__air&&airN>15)hint[1]=false;  // s1096: frame coalescer ate the whole queued script (all same-run frames shifted away): live applied only the jump frame + one run frame, then decided from an airborne state with an empty queue while the sim replay uses every frame
 seq++}
 function tapGear(i){const old=g.teeth[i],n=sim.tapCurrent();if(n!==old)hourRemeshed=true;taps++;pop={i,t:tNow,d:n===old?0:Math.sign(old-n),n};if(pilot){if(n===old){if(lv.isRiveted&&lv.isRiveted(i))refused[i]=true;else refusedCd[i]=sim.t+1.5}else if(!toGoal)toGoal=pilot.plan(m,i,lv.goal)}sPlay(n===old?'refuse':'click')}
 function runDir(){const held=Object.values(touch);return(held.includes('r')?1:0)-(held.includes('l')?1:0)}
 function publish(){window.msState={dc:(window.__PROBE?window.__DC:null),probe:(window.__PROBE?m.probeLog:null),consumed,run:hint[0],jump:hint[1],k:hint[2],seq,pad_run:runDir(),ql:pilot&&pilot.scriptQ?Math.min(pilot.scriptQ.length,99):0,jumps,touches:Object.values(touch).join("")||"-",node:m.node(),deaths:m.deaths,pin:+m.pinned.toFixed(3),pg:m.pinchGear(),dlog:m.deathLog,t:+sim.t.toFixed(3),pubn:__spike.frames,
- won:sim.result==='won',lost:sim.result!=='running'&&sim.result!=='won',why:sim.result,tap:tapHint,remesh_taps:taps,wound:sim.wound,rate:+sim.rate.toFixed(3),cocked:!!sim.cocked,strikes:sim.shocks||0,early:+(sim.earlyStrike||0).toFixed(1),ph:h11ST?h11ST.ph:'',wind:+(sim.wind||0).toFixed(3),clock:+sim.clock.toFixed(2),hour:hn,idler_in:g.idlerIn,stomps:sim.rust.stomps,px:m.pos?+m.pos.x.toFixed(1):-1,py:m.pos?+m.pos.y.toFixed(1):-1,beetles:sim.rust.beetles.filter(b=>b.state==='alive').map(b=>({g:b.gear,x:+b.pos.x.toFixed(1),y:+b.pos.y.toFixed(1)})),
+ won:sim.result==='won',lost:sim.result!=='running'&&sim.result!=='won',why:sim.result,tap:tapHint,remesh_taps:taps,wound:sim.wound,rate:+sim.rate.toFixed(3),cocked:!!sim.cocked,strikes:sim.shocks||0,early:+(sim.earlyStrike||0).toFixed(1),ph:h11ST?h11ST.ph:'',wind:+(sim.wind||0).toFixed(3),clock:+sim.clock.toFixed(2),hour:hn,night:NK,beets:sim.rust.beetles.map(b=>({g:b.gear,rt:+(+b.rustTime).toFixed(2),ch:+(+b.chew).toFixed(2)})),idler_in:g.idlerIn,stomps:sim.rust.stomps,px:m.pos?+m.pos.x.toFixed(1):-1,py:m.pos?+m.pos.y.toFixed(1):-1,beetles:sim.rust.beetles.filter(b=>b.state==='alive').map(b=>({g:b.gear,x:+b.pos.x.toFixed(1),y:+b.pos.y.toFixed(1)})),
  step_ms:+(__spike.stepSum/Math.max(1,__spike.steps)).toFixed(3),step_max_ms:+__spike.stepMax.toFixed(3),plans:__spike.plans,teeth:g.teeth.slice(0,14).join('-'),lapg:+(sim.lapGain||0).toFixed(3),hd:{node:m.node(),og:m.onGear,bg:sim.barrelGear!=null?sim.barrelGear:null,wr:!!sim.writeReq,latch:drumLatch,w:sim.wound,g:pilot?pilot.goal:null,rpms:(window.__PROBE&&m.train)?m.gearPos.map((v,k)=>+Math.abs(m.train.rpm(k)).toFixed(2)):null,grip:m.gripRpm||0,gpn:m.gearPos.length},drum:h.barrel_slots&&sim.slots?{slots:sim.slots.map(sp=>sp?{beat:+sp.beat.toFixed(1),kind:sp.act.kind,gear:sp.act.gear}:null),writing:!!sim.writeReq,wt:+sim.writeT.toFixed(2),written:sim.written||0,fired:(sim.firedLog||[]).length,beat:drumBeat,ab:sim.writeAborts?(sim.writeAborts.fell+'/'+sim.writeAborts.crushed+'/'+sim.writeAborts.left):'0/0/0'}:null}}
 
 // s142: the idler (hour four). Position, lever and throw rule follow climb.gd _idler_pos / _idler_lever / _can_throw_idler.
@@ -140,7 +140,7 @@ function drawIdler(){if(!HAS_IDLER)return;const p=idlerPos(),t=lv.idler[2],r=t*9
  X.fillStyle='rgba(27,23,20,.55)';X.beginPath();X.arc(0,0,r+4,0,7);X.fill();X.rotate(idlerSpin);X.fillStyle=g.idlerIn?'#7fa6c9':'#4f7396';X.beginPath();
  for(let k=0;k<t*2;k++){const a=k*Math.PI/t,rr=k%2?r-3:r+3;X.lineTo(Math.cos(a)*rr,Math.sin(a)*rr)}X.closePath();X.fill();X.strokeStyle='#26384a';X.lineWidth=2;X.stroke();
  X.fillStyle='#26384a';X.beginPath();X.arc(0,0,r*0.35,0,7);X.fill();X.restore();
- const lev=idlerLever();if(lev){X.strokeStyle='#8a8f96';X.lineWidth=4;X.beginPath();X.moveTo(lev[0][0],lev[0][1]);X.lineTo(lev[1][0],lev[1][1]);X.stroke();X.fillStyle='#e6c77a';X.beginPath();X.arc(lev[1][0],lev[1][1],5,0,7);X.fill()}}
+ const lev=idlerLever();if(lev){X.strokeStyle=NK>0?'#aab0b7':'#8a8f96';X.lineWidth=NK>0?5:4;X.beginPath();X.moveTo(lev[0][0],lev[0][1]);X.lineTo(lev[1][0],lev[1][1]);X.stroke();X.fillStyle='#e6c77a';X.beginPath();X.arc(lev[1][0],lev[1][1],5,0,7);X.fill()}}
 // s143 drawing parity: climb.gd _draw_gear (tooth outline n*4 points +3.5/-2.5, BRASS_LIGHT goal,
 // gnawed rust notches, s97-s112 jam stop bar + one-bite rim, bite flash, BRASS_DARK hub r*0.64,
 // four 4 px spokes in the body colour, steel root hub, ink centre) and _bite_shudder.
@@ -156,8 +156,8 @@ function jamLimit(i,cx,cy,r,a,n,gnawed){if(!chewerOn(i))return;const left=g.teet
  X.lineCap='butt';seg(cx+dx*(r-7),cy+dy*(r-7),cx+dx*(r+9),cy+dy*(r+9),INK,w+3);seg(cx+dx*(r-6),cy+dy*(r-6),cx+dx*(r+8),cy+dy*(r+8),col,w);
  const tx=-dy,ty=dx,ex=cx+dx*(r+9),ey=cy+dy*(r+9);seg(ex-tx*10,ey-ty*10,ex+tx*10,ey+ty*10,INK,7);seg(ex-tx*9,ey-ty*9,ex+tx*9,ey+ty*9,CREAM,3.5)}
 const biteSeen={},biteFlash={};
-function gear(i){const sh=shudder(i),cx=lay.pos[i].x+sh[0],cy=lay.pos[i].y+sh[1],r=lay.r[i],n=g.teeth[i],a=ang[i],goal=i===lv.goal,body=goal?BL:BRASS;
- circ(cx,cy,r+4.5,INK); X.save();X.translate(cx,cy);X.rotate(a);X.fillStyle=body;X.fill(gearPoly(n,r));X.restore();ar(cx,cy,r+0.5,0,TAU2,'rgba(27,23,20,0.55)',2);// s879 critic 20: rim separates overlapping gears
+function gear(i){const sh=shudder(i),cx=lay.pos[i].x+sh[0],cy=lay.pos[i].y+sh[1],r=lay.r[i],n=g.teeth[i],a=ang[i],goal=i===lv.goal,body=goal?BL:(NK>0?'#e6c478':BRASS);
+ circ(cx,cy,r+4.5,INK); X.save();X.translate(cx,cy);X.rotate(a);X.fillStyle=body;X.fill(gearPoly(n,r));if(NK>0){X.strokeStyle='rgba(27,23,20,0.78)';X.lineWidth=2;X.stroke(gearPoly(n,r));}X.restore();ar(cx,cy,r+0.5,0,TAU2,NK>0?'rgba(240,214,128,0.5)':'rgba(27,23,20,0.55)',NK>0?2.6:2);// s879 critic 20 rim separation + s1256 night rim lift;ar(cx,cy,r-3,Math.PI*1.5-0.55,Math.PI*1.5+0.55,'rgba(252,246,225,0.62)',3.8)
 // s1191 critic: gear motion encoding - a pale highlight arc rides the rim with the gear's
 // own rotation, alpha+span scaled by spin speed, plus a dimmer counter-arc and tooth-tip
 // ticks on the lit teeth, so every gear's spin (and a jam's full stop) reads at a glance.
@@ -199,16 +199,16 @@ function beetle(b){
  const ox=Math.cos(b.a),oy=Math.sin(b.a),sx=-oy,sy=ox,c=b.pos;
  if(b.state==='alive'){const k=Math.min(1,Math.max(0,b.rust*1.4-0.3));
   circ(c.x,c.y,20,'rgba(27,23,20,0.8)');ar(c.x,c.y,21,0,TAU2,rgb(27,23,20,0.85),6.5);
-  ar(c.x,c.y,21,-Math.PI/2,-Math.PI/2+TAU2*b.rust,rgb(mix(232,217,k),mix(217,69,k),mix(168,42,k)),6);if(b.chew<=0){ar(c.x,c.y,29.5,0,TAU2,rgb(232,217,168,0.22),2);ar(c.x,c.y,27,0,TAU2,rgb(217,69,42,0.32+0.28*Math.abs(Math.sin(tNow*4))),4)}}
+  ar(c.x,c.y,21,-Math.PI/2,-Math.PI/2+TAU2*b.rust,rgb(mix(232,217,k),mix(217,69,k),mix(168,42,k)),6);if(b.chew<=0){X.setLineDash([6,4]);ar(c.x,c.y,29.5,0,TAU2,rgb(217,69,42,0.3+0.25*Math.abs(Math.sin(tNow*4))),3);X.setLineDash([]);ar(c.x,c.y,27,0,TAU2,rgb(217,69,42,0.32+0.28*Math.abs(Math.sin(tNow*4))),4)}else{ar(c.x,c.y,29.5,0,TAU2,rgb(66,147,111,0.22),2);ar(c.x,c.y,27,0,TAU2,rgb(66,147,111,0.34+0.28*Math.abs(Math.sin(tNow*4))),4)}}
  const wig=Math.sin(tNow*22)*2;
  for(const j of[-1,0,1]){const bx=c.x+sx*j*8,by=c.y+sy*j*8;
   ln(bx,by,bx-ox*12+sx*(j*3.5+wig),by-oy*12+sy*(j*3.5+wig),INK,2.4)}
  const chewer=b.chew>0,pts=[];
  if(!chewer){for(let k=0;k<20;k++){const t=TAU2*k/20;pts.push([c.x+sx*Math.cos(t)*14.5+ox*Math.sin(t)*9.5,c.y+sy*Math.cos(t)*14.5+oy*Math.sin(t)*9.5])}
-  X.shadowColor='rgba(232,217,168,0.6)';X.shadowBlur=13;poly(pts);X.fillStyle=RUST_SHELL;X.fill();X.shadowBlur=0;poly(pts);X.strokeStyle=INK;X.lineWidth=2.8;X.stroke();poly(pts);X.strokeStyle='rgba(217,69,42,0.95)';X.lineWidth=2.2;X.stroke();poly(pts);X.strokeStyle='rgba(255,236,190,0.95)';X.lineWidth=1.5;X.stroke()}
+  X.shadowColor='rgba(217,69,42,0.65)';X.shadowBlur=17;poly(pts);X.fillStyle=RUST_SHELL;X.fill();X.shadowBlur=0;poly(pts);X.strokeStyle=INK;X.lineWidth=2.8;X.stroke();poly(pts);X.strokeStyle='rgba(217,69,42,0.95)';X.lineWidth=2.2;X.stroke();poly(pts);X.strokeStyle='rgba(255,236,190,0.95)';X.lineWidth=1.5;X.stroke()}
  else{const ab={x:c.x-sx*3,y:c.y-sy*3};
   for(let k=0;k<20;k++){const t=TAU2*k/20;pts.push([ab.x+sx*Math.cos(t)*13.5+ox*Math.sin(t)*9,ab.y+sy*Math.cos(t)*13.5+oy*Math.sin(t)*9])}
-  X.shadowColor='rgba(232,217,168,0.55)';X.shadowBlur=12;poly(pts);X.fillStyle=CHEW_SHELL;X.fill();X.shadowBlur=0;poly(pts);X.strokeStyle=INK;X.lineWidth=2.6;X.stroke();poly(pts);X.strokeStyle=CHEW_EDGE;X.lineWidth=2.6;X.stroke();
+  X.shadowColor='rgba(66,147,111,0.65)';X.shadowBlur=17;poly(pts);X.fillStyle=CHEW_SHELL;X.fill();X.shadowBlur=0;poly(pts);X.strokeStyle=INK;X.lineWidth=2.6;X.stroke();poly(pts);X.strokeStyle=CHEW_EDGE;X.lineWidth=2.6;X.stroke();poly(pts);X.strokeStyle='rgba(255,236,190,0.95)';X.lineWidth=1.5;X.stroke();
   const th={x:c.x+sx*8.5,y:c.y+sy*8.5};circ(th.x,th.y,5.5,CHEW_SHELL);ar(th.x,th.y,5.5,0,TAU2,INK,2.6);ar(th.x,th.y,5.5,0,TAU2,CHEW_EDGE,1.1);
   for(let k=0;k<4;k++){const bx=ab.x+sx*(-8+5.5*k)+ox*6.5,by=ab.y+sy*(-8+5.5*k)+oy*6.5;
    poly([[bx-sx*2.4,by-sy*2.4],[bx+sx*2.4,by+sy*2.4],[bx+ox*5.5,by+oy*5.5]]);X.fillStyle=CHEW_EDGE;X.fill();X.strokeStyle=INK;X.lineWidth=1;X.stroke()}}
@@ -322,8 +322,8 @@ function ledge(L){const left=L.x<195,ws=left?L.x:L.x+L.w,bx=left?L.x+6:L.x+L.w-6
  X.fillStyle=BD;X.fillRect(L.x,L.y,L.w,L.h);X.fillStyle=BL;X.fillRect(L.x,L.y,L.w,3);
  for(let x=L.x+8;x<L.x+L.w-4;x+=14)circ(x,L.y+5,1.5,INK)}
 const TAU2=Math.PI*2;
-function mech(){if(sim.result==='running')ar(m.pos.x,m.pos.y,31+Math.sin(tNow*4)*2.5,0,TAU2,rgb(240,166,60,0.26+0.14*Math.abs(Math.sin(tNow*4))),2.5);const up=m.onGear>=0?m.theta+Math.PI/2:0;X.save();X.translate(m.pos.x,m.pos.y);X.rotate(up);X.scale(1.6,1.6);
- X.shadowColor='rgba(0,0,0,0.55)';X.shadowBlur=10;X.shadowOffsetY=2;X.fillStyle=INK;X.fillRect(-11,-24,22,23);X.shadowBlur=0;X.shadowOffsetY=0;X.fillStyle='#f2e7c6';X.fillRect(-10,-23,20,21);X.strokeStyle=INK;X.lineWidth=3.5;X.strokeRect(-10,-23,20,21);X.fillStyle='#2f7f9e';X.fillRect(-8,-21,16,17);X.fillStyle='#bfe9f5';X.fillRect(-8,-21,16,3);X.fillStyle=CREAM;X.beginPath();X.arc(0,-23,6.5,0,7);X.fill();X.strokeStyle=INK;X.lineWidth=1.5;X.stroke();X.fillStyle='#f0a63c';X.fillRect(-8,-31,16,4);X.restore();
+function mech(){if(sim.result==='running'){if(NK>0)circ(m.pos.x,m.pos.y,31,'rgba(27,23,20,0.5)');ar(m.pos.x,m.pos.y,33+Math.sin(tNow*4)*2.5,0,TAU2,rgb(240,166,60,(NK>0?0.28:0.15)+0.09*Math.abs(Math.sin(tNow*4))),2.5);}const up=m.onGear>=0?m.theta+Math.PI/2:0;X.save();X.translate(m.pos.x,m.pos.y);X.rotate(up);X.scale(NK>0?2.15:1.85,NK>0?2.15:1.85);
+ X.shadowColor=NK>0?'rgba(240,214,128,0.55)':'rgba(0,0,0,0.55)';X.shadowBlur=NK>0?14:10;X.shadowOffsetY=2;X.fillStyle=INK;X.fillRect(-11,-24,22,23);X.shadowBlur=0;X.shadowOffsetY=0;X.strokeStyle='rgba(255,246,214,1)';X.lineWidth=2.6;X.strokeRect(-12.4,-25.4,24.8,25.8);X.fillStyle='#f2e7c6';X.fillRect(-10,-23,20,21);X.strokeStyle=INK;X.lineWidth=3.5;X.strokeRect(-10,-23,20,21);X.fillStyle='#2f7f9e';X.fillRect(-8,-21,16,17);X.fillStyle='#bfe9f5';X.fillRect(-8,-21,16,3);X.fillStyle=CREAM;X.beginPath();X.arc(0,-23,6.5,0,7);X.fill();X.strokeStyle=INK;X.lineWidth=1.5;X.stroke();X.fillStyle='#f0a63c';X.fillRect(-8,-31,16,4);X.restore();
  if(sim.result==='running'){const by=m.pos.y-52+Math.sin(tNow*3)*3;X.beginPath();X.arc(m.pos.x,by,5.5,0,7);X.fillStyle=BL;X.shadowColor='rgba(240,214,128,0.95)';X.shadowBlur=9;X.fill();X.shadowBlur=0;X.strokeStyle=INK;X.lineWidth=2;X.stroke();X.font='bold 10px system-ui,sans-serif';X.textAlign='center';X.strokeStyle=INK;X.lineWidth=3;X.strokeText('YOU',m.pos.x,by-12);X.fillStyle=CREAM;X.fillText('YOU',m.pos.x,by-12)}
  if(m.onGear>=0&&m.gripRpm>0){const rpm=Math.abs(g.rpm(m.onGear)),fr=rpm/m.gripRpm;
   if(fr>=0.75){const pl=0.6+0.4*Math.sin(tNow*9);ar(m.pos.x,m.pos.y-34,7+pl*2,0,TAU2,rgb(217,69,42,pl*0.9),2.5);
@@ -356,22 +356,38 @@ function hourCard(){const extra=h.rule?20:0;X.fillStyle=rgb(27,23,20,0.55);X.fil
  fitFont(13,h.blurb,300);X.fillStyle=CREAM;X.fillText(h.blurb,195,432);
  if(h.tip){fitFont(12,h.tip,300);X.fillStyle=BL;X.fillText(h.tip,195,456)}
  if(h.rule){fitFont(12,h.rule,300);X.fillStyle=CREAM;X.fillText(h.rule,195,478)}
- const b=msRecords.best_of(hn),foot=Math.floor(h.hour_seconds)+' s to the strike'+(b>0?'   your best '+b.toFixed(1)+' s':'');
+ const b=msRecords.best_of(RKEY),foot=Math.floor(h.hour_seconds)+' s to the strike'+(b>0?'   your best '+b.toFixed(1)+' s':'');
  fitFont(12,foot,300);X.fillStyle=b>0?rgb(227,196,122,0.85):rgb(232,217,168,0.6);X.fillText(foot,195,478+extra)}
 function pt(e){const b=C.getBoundingClientRect();return[(e.clientX-b.left)/s-OX,(e.clientY-b.top)/s]}
 C.addEventListener('touchstart',e=>{e.preventDefault();for(const t of e.changedTouches){const[x,y]=pt(t);if(window.__TEV&&window.__TEV.length<800)window.__TEV.push(['s',t.identifier,Math.round(x),Math.round(y),+sim.t.toFixed(2)]); // s1091: probe-only touch event log
- if(introLeft>0){introLeft=0;continue}
+ window.__TK=window.__TK||[];window.__TK.push(['intro',+sim.t.toFixed(2),introLeft]);if(introLeft>0){introLeft=0;continue}
  if(paused){if(x>=95&&x<=295&&y>=380&&y<=436){paused=false;sPlay('click',-8)}else if(x>=95&&x<=295&&y>=456&&y<=512)setMuted(!muted);else if(x>=95&&x<=295&&y>=532&&y<=588)setHaptics(!haptics);continue}
  if(Math.hypot(x-238,y-770)<26&&sim.result==='running'){paused=true;sPlay('click',-8);continue}
  if(sim.result==='running'&&drumBeatTap(x,y)){continue}
- const k=at(x,y);touch[t.identifier]=k;if(k=='l'||k=='r')padsUsed.run=true;if(k=='j')padsUsed.jump=true;if(k=='j'){m.pressJump();jumps++}
+ window.__TK=window.__TK||[];window.__TK.push(['k',+sim.t.toFixed(2),t.identifier,at(x,y),introLeft>0?1:0,paused?1:0]);const k=at(x,y);touch[t.identifier]=k;if(k=='l'||k=='r')padsUsed.run=true;if(k=='j')padsUsed.jump=true;if(k=='j'){m.pressJump();jumps++}
  else if(!k&&sim.result==='running'&&tapIdler(x,y)){if(DRIVE){nextHint();publish()}}
  else if(!k&&sim.result==='running'&&h.rope&&Math.hypot(x-h.rope[0],y-h.rope[1])<=26){taps++;const r=sim.pullRope();pop={i:-1,pos:{x:h.rope[0],y:h.rope[1]},t:tNow,d:0,msg:r==='fired'?'the toll! every jaw drops':'the hammer is still rising'};sPlay(r==='fired'?'toll':'refuse');if(DRIVE){nextHint();publish()}}
  else if(!k&&sim.result==='running'&&sim.rust.tapStomp(m,{x,y})){if(DRIVE){nextHint();publish()}}
  else if(!k&&sim.result==='running'&&drumTap(x,y)){if(DRIVE){nextHint();publish()}}
  else if(!k&&sim.result==='running'){const i=m.onGear;if(i>=0&&Math.hypot(x-m.gearPos[i].x,y-m.gearPos[i].y)<m.gearR[i]){tapGear(i);if(DRIVE){nextHint();publish()}}}
+ if(!DRIVE&&sim.result!=='running'&&pickerTap(x,y)){continue}
  if(!DRIVE&&sim.result!=='running'&&!k&&endT>1.2){sim=new MSC.Hour(lv,h);g=sim.train;m=sim.mech;ang.fill(0);drumReset();taps=0;seenDeaths=0;deathT=-9;deathCause='';taught.clear();teachText='';teachUntil=-1;pop=null;hourRemeshed=false}}},{passive:false});
 C.addEventListener('touchend',e=>{for(const t of e.changedTouches){if(window.__TEV&&window.__TEV.length<800)window.__TEV.push(['e',t.identifier,+sim.t.toFixed(2)]);delete touch[t.identifier]}});
+
+// s1246: page-side autobot (?autobot=1) - the page drives itself through the SAME DOM touch events a real finger produces, replacing the external python driver (sandbox restarts kept killing long background verification legs). Real-time pacing; the pilot's published hints (window.msState) are applied as real touch events on the canvas.
+const AB={run:0,jid:1000,jheld:false,jat:0,lastTapSeq:-1};
+function abTouch(type,x,y,id){try{const t=new Touch({identifier:id,target:C,clientX:x,clientY:y,radiusX:2,radiusY:2,rotationAngle:0,force:1});C.dispatchEvent(new TouchEvent(type,{cancelable:true,bubbles:true,touches:type==='touchend'?[]:[t],changedTouches:[t]}))}catch(e){if(window.__jserrs)window.__jserrs.push('ab:'+String(e))}}
+function abPad(k,down){const p=pads.find(q=>q.k===k);abTouch(down?'touchstart':'touchend',p.x,p.y,9000+k.charCodeAt(0))}
+function abRelease(){if(AB.run){abPad(AB.run>0?'r':'l',false);AB.run=0}if(AB.jheld){abPad('j',false);AB.jheld=false}}
+function autoApply(){
+  const s=window.msState;
+  if(!s||!pilot||!sim||sim.result!=='running'||introLeft>0){abRelease();return} // s1253: the intro eats the first touch; pressing during it loses the pad press forever
+  if(s.tap&&s.tap[0]>=0&&s.seq!==AB.lastTapSeq){AB.lastTapSeq=s.seq;const held=AB.run;if(held)abPad(held>0?'r':'l',false);abTouch('touchstart',s.tap[0],s.tap[1],++AB.jid);abTouch('touchend',s.tap[0],s.tap[1],AB.jid);if(held)abPad(held>0?'r':'l',true)}
+  const r=s.run|0;
+  if(r!==AB.run){if(AB.run)abPad(AB.run>0?'r':'l',false);if(r){abPad(r>0?'r':'l',true);padsUsed.run=true}AB.run=r}
+  if(s.jump&&!AB.jheld){abPad('j',true);AB.jheld=true;AB.jat=tNow}
+  if(AB.jheld&&tNow-AB.jat>=0.05){abPad('j',false);AB.jheld=false}
+}
 // s146: teaching lines, death mark, re-mesh preview + pop, pause, pad captions (climb.gd parity)
 const TEACH_S=4.0,TEACH_GAP=3.0;
 const arcD=typeof MSM!=='undefined'&&MSM.arcDist?MSM.arcDist:(a,b)=>{let x=a-b;while(x>Math.PI)x-=TAU2;while(x<-Math.PI)x+=TAU2;return Math.abs(x)};
@@ -461,7 +477,7 @@ function padCaptions(){if(sim.result!=='running')return;
   if(used)continue;X.font='15px system-ui,sans-serif';X.textAlign='left';
   const w=X.measureText(txt).width,atx=xx-w*0.5;
   X.lineWidth=6;X.strokeStyle=rgb(27,23,20,0.95*a);X.strokeText(txt,atx,y);
-  X.fillStyle=rgb(232,217,168,a);X.fillText(txt,atx,y)}}
+  X.fillStyle=rgb(236,224,188,Math.max(a,0.9));X.fillText(txt,atx,y)}}
 // s145: hammer, winding key + beacon, dial and the phone HUD at parity with climb.gd
 // (_draw_hammer, _draw_key, _draw_key_beacon, _draw_dial, phone branch of _draw_all).
 const HNAMES=['The Escapement Stair','The Pendulum Shaft','The Gnawed Arbor','The Backward Clock'];
@@ -477,10 +493,10 @@ function hammerDraw(){const gt=m.gearPos[lv.goal],top={x:gt.x,y:gt.y-m.gearR[lv.
  circ(ax,ay,6,rgb(mix(227,217,k),mix(196,69,k),mix(122,42,k)));ar(top.x,top.y,4,0,TAU2,CREAM,2)}
 function keyDraw(){const gp=m.gearPos[lv.goal];let turn=0,col=BRASS;
  if(sim.wound){turn=((sim.result==='running'?sim.t:winG)-woundT)*2.4;col=CREAM}
- const d={x:Math.cos(turn-Math.PI/4),y:Math.sin(turn-Math.PI/4)},tip={x:gp.x+d.x*22,y:gp.y+d.y*22},sx2=-d.y,sy2=d.x;
- ln(gp.x,gp.y,tip.x,tip.y,col,4);
- circ(tip.x+sx2*6,tip.y+sy2*6,5.5,col);circ(tip.x-sx2*6,tip.y-sy2*6,5.5,col);
- circ(tip.x+sx2*6,tip.y+sy2*6,2,BD);circ(tip.x-sx2*6,tip.y-sy2*6,2,BD);circ(gp.x,gp.y,5,col)}
+ const d={x:Math.cos(turn-Math.PI/4),y:Math.sin(turn-Math.PI/4)},tip={x:gp.x+d.x*27,y:gp.y+d.y*27},sx2=-d.y,sy2=d.x;
+ circ(gp.x,gp.y,21,'rgba(27,23,20,0.6)');ar(gp.x,gp.y,18+2.5*Math.sin(tNow*5),0,TAU2,'rgba(152,216,232,0.55)',3);ln(gp.x,gp.y,tip.x,tip.y,col,5);
+ circ(tip.x+sx2*7.5,tip.y+sy2*7.5,7,col);circ(tip.x-sx2*7.5,tip.y-sy2*7.5,7,col);
+ circ(tip.x+sx2*7.5,tip.y+sy2*7.5,2.5,BD);circ(tip.x-sx2*7.5,tip.y-sy2*7.5,2.5,BD);circ(gp.x,gp.y,6,col)}
 function beaconDraw(){if(sim.wound||sim.result!=='running')return;const gp=m.gearPos[lv.goal];if(sim.t>=2){const p=0.5+0.5*Math.sin(tNow*4);ar(gp.x,gp.y,34+p*8,0,TAU2,rgb(27,23,20,0.55),7);ar(gp.x,gp.y,34+p*8,0,TAU2,rgb(232,217,168,0.8+0.2*p),3.5);ar(gp.x,gp.y,16,0,TAU2,rgb(232,217,168,0.65),3);return}
  for(let k=0;k<2;k++){const ph=(sim.t+k*0.5)%1;
   ar(gp.x,gp.y,12+ph*34,0,TAU2,rgb(27,23,20,0.7*(1-ph)),6);
@@ -522,10 +538,10 @@ function hudDraw(){if(sim.result!=='running')return;
  X.strokeText(big,x0,58);X.fillStyle=ccol;X.fillText(big,x0,58);
  let sxx=x0+bw+9;
  if(sim.rate<0){X.fillStyle='#7fa6c9';poly([[sxx+6,42],[sxx,54],[sxx+12,54]]);X.fill();sxx+=16}
- X.font='14px system-ui,sans-serif';X.fillStyle='rgba(27,23,20,0.72)';X.fillRect(sxx-3,44,X.measureText('s to the strike').width+6,17);
- X.fillStyle=rgb(232,217,168,0.9);
+ X.font='14px system-ui,sans-serif';X.fillStyle='rgba(27,23,20,'+(NK>0?0.55:0.72)+')';X.fillRect(sxx-3,44,X.measureText('s to the strike').width+6,17);
+ X.fillStyle=rgb(232,217,168,NK>0?0.72:0.9);
  X.fillText('s to the strike',sxx,57);
- {const tr='tries '+(m.deaths+1);X.font='13px system-ui,sans-serif';const tw=X.measureText(tr).width;if(flip){X.fillStyle=rgb(27,23,20,0.9);X.fillRect(x0-12-tw,44,tw+12,20);X.textAlign='left';X.fillStyle='rgba(240,166,60,0.6)';X.fillText(tr,x0-6-tw,58)}else{X.fillStyle=rgb(27,23,20,0.9);X.fillRect(px+pw-14-tw,44,tw+12,20);X.textAlign='left';X.fillStyle='rgba(240,166,60,0.6)';X.fillText(tr,px+pw-8-tw,58)}}X.textAlign='left';
+ {const tr='tries '+(m.deaths+1),nkp=NK>0;X.font='13px system-ui,sans-serif';const tw=X.measureText(tr).width;if(flip){X.fillStyle=rgb(27,23,20,nkp?0.55:0.9);X.fillRect(x0-(nkp?22:12)-tw,44,tw+12,20);X.textAlign='left';X.fillStyle='rgba(240,166,60,'+(nkp?0.4:0.6)+')';X.fillText(tr,x0-(nkp?16:6)-tw,58)}else{X.fillStyle=rgb(27,23,20,nkp?0.55:0.9);X.fillRect(px+pw-14-tw,44,tw+12,20);X.textAlign='left';X.fillStyle='rgba(240,166,60,'+(nkp?0.4:0.6)+')';X.fillText(tr,px+pw-8-tw,58)}}X.textAlign='left';
  X.textAlign='left';
  // s197: hour ten's weight line - a plumb cord beside the dial hangs at the wind level, drops
  // as the clock drains it, snaps back up on a refill, and warns red over the last 3 s of wind.
@@ -549,13 +565,13 @@ function hudDraw(){if(sim.result!=='running')return;
  dialDraw(flip?128:262,38);
  if(Math.abs(sim.rate-1)>0.005){let rt=sim.rate>1?('clock x'+sim.rate.toFixed(2)+'  faster'):('clock x'+sim.rate.toFixed(2)+'  slower');
   if(sim.rate<0)rt='clock running back';
-  let rx=flip?16:222,ry=flip?130:130;
+  let rx=flip?16:222,ry=flip?130:130;const nkc=NK>0;
   X.font='bold 18px system-ui,sans-serif';const w17=X.measureText(rt).width,htx=m.gearPos[lv.goal].x;
   if(!flip&&htx>rx-8&&htx<rx+w17+8)ry=136;
-  const bx=flip?rx+358-w17:rx;let chx=flip?14:bx-25;const chw=w17+32,uc='#f0a63c';if(chx+chw>376)chx=376-chw;if(flip&&chx<14)chx=14;if(!flip&&chx<6)chx=6;const ch={x:chx,y:ry-19,w:chw,h:25};
-  X.fillStyle=rgb(27,23,20,0.92);X.fillRect(ch.x,ch.y,ch.w,ch.h);X.strokeStyle=uc;X.lineWidth=2.5;X.strokeRect(ch.x-1,ch.y-1,ch.w+2,ch.h+2);
+  const bx=flip?rx+358-w17:rx;let chx=flip?14:bx-25;const chw=w17+(nkc?22:32),uc=nkc?'#d9b45f':'#f0a63c';if(chx+chw>376)chx=376-chw;if(flip&&chx<14)chx=14;if(!flip&&chx<6)chx=6;if(NK>0&&m&&m.pos){const px2=m.pos.x,py2=m.pos.y,ov=(y0)=>px2>chx-34&&px2<chx+chw+34&&(py2-64<y0+22)&&(py2+34>y0-41);if(ov(ry)){ry=170;if(ov(170)){ry=130;chx=flip?376-chw:6;}}}const ch={x:chx,y:ry-25,w:chw,h:nkc?28:31};
+  X.fillStyle=rgb(27,23,20,nkc?0.85:0.92);X.fillRect(ch.x,ch.y,ch.w,ch.h);X.strokeStyle=uc;X.lineWidth=nkc?1.5:2.5;X.strokeRect(ch.x-1,ch.y-1,ch.w+2,ch.h+2);
   ln(ch.x,ch.y+ch.h-1,ch.x+ch.w,ch.y+ch.h-1,uc,2.5);
-  const icx=ch.x+9;X.beginPath();X.arc(icx,ry-7.5,6,0,TAU2);X.strokeStyle=uc;X.lineWidth=1.8;X.stroke();ln(icx,ry-7.5,icx,ry-12,uc,1.6);ln(icx,ry-7.5,icx+4,ry-7.5,uc,1.6);
+  const icx=ch.x+9;X.beginPath();X.arc(icx,ry-7.5,6,0,TAU2);X.strokeStyle=uc;X.lineWidth=1.8;X.stroke();ln(icx,ry-7.5,icx,ry-12,uc,1.6);ln(icx,ry-7.5,icx+4,ry-7.5,uc,1.6);X.font='700 9px system-ui,sans-serif';X.fillStyle=uc;if(flip){X.textAlign='right';X.fillText('RATIO',ch.x+ch.w-22,ry-15)}else{X.textAlign='left';X.fillText('RATIO',ch.x+22,ry-15)}
   X.textAlign=flip?'right':'left';X.fillStyle='#f5d98a';X.fillText(rt,flip?ch.x+ch.w-8:ch.x+22,ry)}
  X.font='12px system-ui,sans-serif';
  if(h.band_lo>0&&sim.result==='running'){const r=sim.rate;
@@ -564,8 +580,7 @@ function hudDraw(){if(sim.result!=='running')return;
   X.textAlign='right';const tt='tempo '+r.toFixed(2)+mul,tw2=X.measureText(tt).width; // s183: dark chip behind, the line landed brass-on-brass on the goal gear at 390x844 (s183 frame)
   X.fillStyle='rgba(27,23,20,0.88)';X.fillRect(374-tw2-6,108-13,tw2+12,17);
   X.fillStyle=r<h.band_lo?'#7fa6c9':(r>h.band_hi?BL:'rgba(232,217,168,0.9)');X.fillText(tt,374,108)} // s166: y108, the rate text owns y90 in hour 5 (they collided there)
- if(sim.wound){X.fillStyle=BL;
-  if(flip){X.textAlign='right';X.fillText('WOUND  hold till the strike',374,92)}else{X.textAlign='left';X.fillText('WOUND  hold till the strike',16,70)}}
+ if(sim.wound){X.fillStyle=BL;const wt='WOUND  hold till the strike';if(NK>0){X.font='700 14px system-ui,sans-serif';const wt2=X.measureText(wt).width;X.fillStyle='rgba(27,23,20,0.88)';if(flip){X.fillRect(374-wt2-14,92-13,wt2+20,18)}else{X.fillRect(10,70-13,wt2+16,18)};X.fillStyle=BL}if(flip){X.textAlign='right';X.fillText(wt,374,92)}else{X.textAlign='left';X.fillText(wt,16,70)}}
  else if(taps===0&&!HAS_IDLER&&m.onGear>=0&&g.parent[m.onGear]>=0){X.fillStyle=rgb(232,217,168,0.8);
   if(flip){X.textAlign='right';X.fillText('tap the gear you ride to re-mesh it',374,70)}else{X.textAlign='left';X.fillText('tap the gear you ride to re-mesh it',16,70)}}
  else{X.fillStyle=rgb(232,217,168,0.8);
@@ -617,10 +632,34 @@ function msWatch(){
  if(ended&&!sfxSeen.end)sPlay(sim.result==='won'?'strike':'seize');
  sfxSeen.end=ended}
 function one(run){const a=performance.now();g.teeth.forEach((_,i)=>ang[i]+=m.omega(i)*DT);const w0=sim.wound,f0=g.idlerFactor,pr=sim.result==='running';sim.step(DT,run);if((window.__APPLY=window.__PROBE?(window.__APPLY||[]):window.__APPLY)&&(window.__APPLY.length<900))window.__APPLY.push([+sim.t.toFixed(2),run,m.jumpCount||0,m.theta!=null?+(m.theta*57.29578).toFixed(1):-999,m.onGear,+m.pos.x.toFixed(1),+m.pos.y.toFixed(1),+m.vel.y.toFixed(0),hint?hint[0]:-9,pilot&&pilot.scriptQ?pilot.scriptQ.length:-1,consumed]); // s1089: probe-only applied-input trace
-if(pr&&sim.result!=='running'){winG=sim.t;winT=tNow}if(sim.result==='won'){prevBest=msRecords.best_of(hn);newBest=msRecords.record_win(hn,sim.t)}if(HAS_IDLER){idlerSpin-=DT*g.rpm(lv.idler[0])/60*TAU2*g.teeth[lv.idler[0]]/lv.idler[2];if(pilot&&g.idlerFactor!==f0&&f0*g.idlerFactor<=0&&m.node()>=0&&!w0)pilot.plan(m,m.node(),lv.goal)}if(!w0&&sim.wound)woundT=sim.t;const d=performance.now()-a;__spike.steps++;__spike.stepSum+=d;__spike.stepMax=Math.max(__spike.stepMax,d)}
-function loop(n){const fdt=Math.min(0.1,(n-last)/1000);acc+=fdt;last=n;const held=Object.values(touch).concat(Object.keys(keys).filter(k=>keys[k])),run=(held.includes('r')?1:0)-(held.includes('l')?1:0);
+if(pr&&sim.result!=='running'){winG=sim.t;winT=tNow}if(sim.result==='won'){prevBest=msRecords.best_of(RKEY);newBest=msRecords.record_win(RKEY,sim.t)}if(HAS_IDLER){idlerSpin-=DT*g.rpm(lv.idler[0])/60*TAU2*g.teeth[lv.idler[0]]/lv.idler[2];if(pilot&&g.idlerFactor!==f0&&f0*g.idlerFactor<=0&&m.node()>=0&&!w0)pilot.plan(m,m.node(),lv.goal)}if(!w0&&sim.wound)woundT=sim.t;const d=performance.now()-a;__spike.steps++;__spike.stepSum+=d;__spike.stepMax=Math.max(__spike.stepMax,d)}
+
+// s1215: the hour picker (end overlay only, player path - no-op in drive mode): 13 day chips
+// with their best times, plus a night toggle chip for the current hour (records live under
+// RKEY = hn*16+NK, so night bests are separate). Tapping a chip navigates via the query string.
+const RN=['I','II','III','IV','V','VI','VII','VIII','IX','X','XI','XII','XIII'];
+const PICKW=26,PICKH=42,PICKG=2,PICKX=14,PICKY=700;let PICK=null;
+function pickLayout(){if(!PICK)PICK=RN.map((rn,i)=>({i,x:PICKX+i*(PICKW+PICKG),y:PICKY,w:PICKW,h:PICKH}));return PICK}
+function rr(x,y,w,h,r){X.beginPath();if(X.roundRect)X.roundRect(x,y,w,h,r);else X.rect(x,y,w,h)}
+function pickerDraw(){if(DRIVE||sim.result==='running'||endT<0.6)return;const chips=pickLayout();
+ X.textAlign='center';
+ for(const c of chips){const best=msRecords.best_of(c.i+1),cur=(c.i+1)===hn&&NK===0;
+  X.fillStyle=cur?BRASS:INK;X.strokeStyle=cur?BD:BRASS;X.lineWidth=1.4;rr(c.x,c.y,c.w,c.h,6);X.fill();X.stroke();
+  X.fillStyle=cur?INK:BL;X.font='700 '+(NK>0?'12px':'11px')+' system-ui,sans-serif';X.fillText(RN[c.i],c.x+c.w/2,c.y+15);
+  X.font=(NK>0?'9px':'8px')+' system-ui,sans-serif';X.fillStyle=cur?INK:CREAM;X.globalAlpha=NK>0?0.95:0.75;
+  X.fillText(best>0?best.toFixed(0)+'s':'\u00b7',c.x+c.w/2,c.y+30);X.globalAlpha=1}
+ const ny=PICKY+PICKH+8,nw=180,nx=(W-nw)/2,nb=msRecords.best_of(hn*16+1);
+ X.fillStyle=NK>0?BRASS:INK;X.strokeStyle=NK>0?BD:BRASS;X.lineWidth=1.4;rr(nx,ny,nw,30,8);X.fill();X.stroke();
+ X.fillStyle=NK>0?INK:BL;X.font='700 12px system-ui,sans-serif';
+ X.fillText(NK>0?'night '+RN[hn-1]+' on, back to day':('night '+RN[hn-1]+(nb>0?' \u00b7 best '+nb.toFixed(1)+'s':' \u00b7 unplayed')),W/2,ny+20)}
+function pickerTap(x,y){if(DRIVE||sim.result==='running'||endT<1.2)return false;const chips=pickLayout();
+ for(const c of chips)if(x>=c.x&&x<=c.x+c.w&&y>=c.y&&y<=c.y+c.h){sPlay('click',-8);location.search='?hour='+(c.i+1);return true}
+ const ny=PICKY+PICKH+8,nw=180,nx=(W-nw)/2;
+ if(x>=nx&&x<=nx+nw&&y>=ny&&y<=ny+30){sPlay('click',-8);location.search='?hour='+hn+(NK>0?'':'&night=1');return true}
+ return false}
+function loop(n){const fdt=Math.min(0.1,(n-last)/1000);acc+=fdt;last=n;if(AUTO)autoApply();const held=Object.values(touch).concat(Object.keys(keys).filter(k=>keys[k])),run=(held.includes('r')?1:0)-(held.includes('l')?1:0);
  const t0=performance.now();tNow=t0/1000; if(DRIVE&&!POLL){const gr=window.msGrant||0,stepped=consumed<gr;while(consumed<gr&&sim.result==='running'){one(run);consumed++}if(sim.result!=='running')consumed=Math.max(consumed,gr);if(stepped)nextHint();publish()}
- if(!DRIVE){if(paused)acc=0;else if(introLeft>0){introLeft=Math.max(0,introLeft-fdt);acc=0}else while(acc>=DT){acc-=DT;if(sim.result!=='running'){endT+=DT;continue}one(run)}}
+ if(!DRIVE){if(paused)acc=0;else if(introLeft>0){introLeft=Math.max(0,introLeft-fdt);acc=0}else while(acc>=DT){acc-=DT;if(sim.result!=='running'){endT+=DT;continue}one(run)}if(AUTO){nextHint();publish()}}
  X.fillStyle=INK;X.fillRect(-OX,0,W+2*OX,H);X.strokeStyle='#2a231d';X.lineWidth=2;for(let y=0;y<H;y+=28){X.beginPath();X.moveTo(-OX,y);X.lineTo(W+OX,y);X.stroke()}
  for(const L of m.ledges){X.fillStyle=BRASS;X.fillRect(L.x,L.y,L.w,Math.max(4,L.h));X.fillStyle=BD;X.fillRect(L.x,L.y+Math.max(4,L.h)-2,L.w,2)}
  if(m.deaths!==seenDeaths){seenDeaths=m.deaths;deathCause=m.crushed?'crushed':'fell';deathPos={x:Math.min(360,Math.max(30,m.pos.x)),y:Math.min(715,Math.max(110,m.pos.y))};deathT=tNow;(window.__DEATHS=window.__DEATHS||[]).push([+sim.t.toFixed(2),deathCause,(typeof m.onGear==='number'?m.onGear:'?'),sim.rust.beetles.map(b=>b.gear+':'+b.state[0]+':'+(+b.rust).toFixed(2)+':'+(+b.chew).toFixed(1)).join('|'),sim.writeReq?1:0]);sPlay(m.crushed?'crush':'fall')}
@@ -635,12 +674,13 @@ wall();if(!PXS){PXS=[[62,252,86,17,0.042],[320,182,62,13,-0.03],[192,598,102,21,
    X.fillText({lost:'THE HOUR IS LATE',rust:'RUST SEIZED THE CLOCK',jam:'THE TRAIN JAMMED'}[sim.result],W/2,44);
    X.fillStyle=CREAM;X.font='13px system-ui,sans-serif';
    X.fillText({rust:'stomp them, or spin their gear fast enough to throw them',jam:'a chewer gnawed its gear to half. stomp it or swap the gear',lost:'the escapement was never wound.'}[sim.result],W/2,72)}X.fillStyle=rgb(232,217,168,0.65+0.35*Math.abs(Math.sin(tNow*2.5)));X.font='700 15px system-ui,sans-serif';X.fillText('tap anywhere to climb again',W/2,94)}
+ pickerDraw();
  if(!WIDE&&sim.result==='running'){for(const p of pads)pad(p,held.includes(p.k));padCaptions()}if(sim.result==='running')pauseBtnDraw();sidePanels();if(paused)pauseCard();if(introLeft>0)hourCard();__spike.maxStepMs=Math.max(__spike.maxStepMs,performance.now()-t0);__spike.frames++;
  if(first){first=false;window.__ready=performance.now()}requestAnimationFrame(loop)}
-if(!DRIVE)loadPrefs();if(PILOT)pilotPlan();if(DRIVE){nextHint();publish()}
+if(!DRIVE)loadPrefs();if(PILOT)pilotPlan();if(DRIVE||AUTO){nextHint();publish()}
 // s1070: drivepoll - advance + publish from a 4ms timer, not rAF (headless throttles rAF to ~1 burst/5s
 // after ~9s page life even when visible; timers are not throttled). one() hoisted to top level for this.
-if(DRIVE&&POLL)setInterval(()=>{try{const gr=window.msGrant||0,stepped=consumed<gr;let n=0;while(consumed<gr&&sim.result==='running'&&n<120){one((Object.values(touch).includes('r')?1:0)-(Object.values(touch).includes('l')?1:0));consumed++;n++}if(sim.result!=='running')consumed=Math.max(consumed,gr);if(stepped)nextHint();publish()}catch(e){if(window.__jserrs)window.__jserrs.push(String(e))}},40)
+if(DRIVE&&POLL)setInterval(()=>{try{const gr=window.msGrant||0,stepped=consumed<gr;let n=0;while(consumed<gr&&sim.result==='running'&&n<12){one((Object.values(touch).includes('r')?1:0)-(Object.values(touch).includes('l')?1:0));consumed++;n++}if(sim.result!=='running')consumed=Math.max(consumed,gr);if(stepped)nextHint();publish()}catch(e){if(window.__jserrs)window.__jserrs.push(String(e))}},4)  // s1212: publish every 12 frames (0.2 sim-s) instead of every 120 (2 sim-s) - the 2 s stale hints made external real-touch driving unplayable (deaths every ~1 s on h1)
 function panelBox(x0,ww){X.fillStyle='rgba(27,23,20,0.55)';X.fillRect(x0,96,ww,620);X.lineWidth=2;X.strokeStyle=BRASS;X.strokeRect(x0,96,ww,620);X.lineWidth=1;X.strokeStyle=rgb(201,161,74,0.5);X.strokeRect(x0+6,102,ww-12,608)}
 // s507: desktop side panels at wide viewports (climb.gd parity): status left, controls right
 function sidePanels(){if(!WIDE)return;const pw=OX-48;if(pw<160)return;const lx=-OX+24,rx=414;X.textAlign='left';

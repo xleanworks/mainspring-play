@@ -116,7 +116,7 @@
       }
       return true;
     }
-    commit(m, nxt, fr) { this.cmLog(m, 'c', nxt, fr); const q0 = this.scriptQ.length; this.committedTo = nxt; this.commits++; this.scriptQ = fr; if (typeof window !== 'undefined' && window.__PROBE && (window.__SQ = window.__SQ || []).length < 60) window.__SQ.push({ at: this.fr, q0, t: +m.t.toFixed(2), q: fr.map(f => [f[0], f[1] ? 1 : 0]) }); if (typeof window !== 'undefined' && window.__PROBE && (window.__SIM = window.__SIM || []) && window.__SIM.length < 6 && ((m.node() === 1 && nxt === 2) || (m.node() === 3 && nxt === 12)) && this._dt) { const c = clone(m), traj = []; for (let f = 0; f < fr.length; f++) { const rr = fr[f][0], jj = fr[f][1]; if (jj) c.pressJump(); for (let s2 = 0; s2 < this._sub; s2++) c.step(this._dt / this._sub, rr); traj.push([+c.t.toFixed(2), +(c.theta * 57.29578).toFixed(1), c.onGear, +c.vel.x.toFixed(0), rr, jj ? 1 : 0, +c.pos.x.toFixed(1), +c.pos.y.toFixed(1), +c.vel.y.toFixed(0)]); } window.__SIM.push({ at: this.fr, t0: +m.t.toFixed(2), th0: +(m.theta * 57.29578).toFixed(1), traj }); } const out = this.scriptQ.shift(); if (out[1]) this.jcTap = this.fr; return out; }
+    commit(m, nxt, fr) { this.cmLog(m, 'c', nxt, fr); const q0 = this.scriptQ.length; this.committedTo = nxt; this.commits++; this.scriptQ = fr; if (typeof window !== 'undefined' && window.__PROBE && (window.__SQ = window.__SQ || []).length < 60) window.__SQ.push({ at: this.fr, q0, t: +m.t.toFixed(2), q: fr.map(f => [f[0], f[1] ? 1 : 0]) }); if (typeof window !== 'undefined' && window.__PROBE && (window.__SIM = window.__SIM || []) && window.__SIM.length < 6 && ((m.node() === 1 && nxt === 2) || (m.node() === 3 && nxt === 12) || (m.node() === 13 && nxt === 1)) && this._dt) { const c = clone(m), traj = []; for (let f = 0; f < fr.length; f++) { const rr = fr[f][0], jj = fr[f][1]; if (jj) c.pressJump(); for (let s2 = 0; s2 < this._sub; s2++) c.step(this._dt / this._sub, rr); traj.push([+c.t.toFixed(2), +(c.theta * 57.29578).toFixed(1), c.onGear, +c.vel.x.toFixed(0), rr, jj ? 1 : 0, +c.pos.x.toFixed(1), +c.pos.y.toFixed(1), +c.vel.y.toFixed(0)]); } window.__SIM.push({ at: this.fr, t0: +m.t.toFixed(2), th0: +(m.theta * 57.29578).toFixed(1), traj }); } const out = this.scriptQ.shift(); if (out[1]) this.jcTap = this.fr; return out; }
     cmLog(m, k, nxt, fr) { if (typeof window === 'undefined' || !window.__PROBE || !window.__CM || window.__CM.length > 400) return; window.__CM.push({ k, t:+m.t.toFixed(2), nd:m.node(), og:m.onGear, ol:m.onLedge, th:+(m.theta*57.29578).toFixed(1), vx:+m.vel.x.toFixed(1), n:(nxt==null?this.committedTo:nxt), q:(fr==null?this.scriptQ.length:fr.length), ji:(fr?fr.findIndex(f=>f[1]):-1) }); }  // s1086: probe-only commit/drop/hold boundary log for the h12 trace
     decide(m, dt, sub, rust) { this._dt = dt; this._sub = sub;  // s1094: stashed for commit()'s sim-vs-live trace
       if (typeof window !== 'undefined') { window.__DEC = window.__DEC || []; if (window.__PROBE && window.__DEC.length < 4000) window.__DEC.push([+m.t.toFixed(2), this.scriptQ.length, m.onGear, m.jumpCount|0, this.committedTo|0]); }  // s1141: probe-gated, now self-initializing
@@ -139,12 +139,21 @@
           if (b) { this.tapNow = true; this.tapBeetle = b; this.tapT = 0; }
         }
       }
-      /* s1169: pin guard hoisted ABOVE the script branch. The h2 fatal walk pins with an EMPTY
-         scriptQ (the hop script ended before the mesh pinch), so the s1122 guard inside the
-         script branch never saw it and the ride died at pinTime 0.35 s, 11 deaths per leg.
-         Same response as s1122 (drop, waitPick) plus one new escape: when no run direction
-         survives 0.5 s without a pin, a buffered jump leaves the rim before pinTime lands. */
-      if (m.onGear >= 0 && m.pinned > 0.12) {
+      /* s1122+s1169+s1224: pin guard hoisted ABOVE the script branch, QUEUED SCRIPTS ONLY
+         (scriptQ.length > 0). A pinned live mechanic means the committed script is stale:
+         tryScript0 rejects crushed clones but a PINNED clone passes planning, so the live
+         run can pin where the plan never did, and mechanic.step holds theta against the
+         mesh for pinTime (0.35 s) before the crush kills. scriptEscapesPin replays the
+         queued script from the live state (proven pure in s1224: always-ride and replay
+         traces identical frame-for-frame): ride when the clone escapes the pin or reaches
+         the target, drop when it falls, crushes or stays pinned - then waitPick, or a
+         buffered jump when no run survives 0.5 s (h12 gear-6 crush, h3 3->4 mesh pinch).
+         The EMPTY-q pin case deliberately falls THROUGH to the default executor below:
+         h4's gear-9 landing ends its script on the landing pinch (q=0, pin 0.18) and the
+         s1169 walk-out there leapt the pilot off the rim where a plain re-plan rides
+         9->10 to the s82 win (measured 15.80 vs 17.57). The empty-q walk-out now lives
+         after the s1177 oracle. */
+      if (m.onGear >= 0 && m.pinned > 0.12 && this.scriptQ.length > 0 && !scriptEscapesPin(m, dt, sub, this.scriptQ, this.committedTo)) {
         this.cmLog(m, 'd3', null, null); this.scriptQ.length = 0; this.committedTo = -1;
         let anySafe = false; const hor = Math.trunc(0.5/dt);
         for (let ri = 0; ri < 3 && !anySafe; ri++) { const rr = [0,1,-1][ri], c = clone(m); for (let f = 0; f < hor; f++) { for (let s2 = 0; s2 < sub; s2++) c.step(dt/sub, rr); if (c.fell || c.crushed || c.pinned > 0 || c.node() !== m.node()) break; } if (!c.fell && !c.crushed && c.pinned <= 0 && c.node() === m.node()) anySafe = true; }
@@ -153,21 +162,6 @@
         return [0, true, 2];
       }
       if (this.scriptQ.length) {
-        // s1122: a pinned live mechanic means the committed script is stale for the real
-        // geometry. tryScript0 rejects crushed clones but a PINNED clone passes planning,
-        // so the live run can pin where the plan never did, and mechanic.step holds theta
-        // against the mesh for pinTime (0.35 s) before the crush kills. Drop the script the
-        // moment the live pin passes 0.12 s and pick a wait-run that survives instead of
-        // riding the pin to death (measured: 3/4 h12 runs crushed on gear 6 mid-urgent-trip,
-        // t~25.9 at (99,347), the extra death that broke the gear7 trip).
-        if (m.onGear >= 0 && m.pinned > 0.12) {
-          this.cmLog(m, 'd3', null, null); this.scriptQ.length = 0; this.committedTo = -1;
-          let anySafe = false; const hor = Math.trunc(0.5/dt);
-          for (let ri = 0; ri < 3 && !anySafe; ri++) { const rr = [0,1,-1][ri], c = clone(m); for (let f = 0; f < hor; f++) { for (let s2 = 0; s2 < sub; s2++) c.step(dt/sub, rr); if (c.fell || c.crushed || c.pinned > 0 || c.node() !== m.node()) break; } if (!c.fell && !c.crushed && c.pinned <= 0 && c.node() === m.node()) anySafe = true; }  /* s1169: any run escapes the pinch inside 0.5 s? */
-          this.waitNode = m.node(); this.waitT = dt;
-          if (anySafe) return waitPick(m, dt, sub, m.node(), dt);
-          return [0, true, 2];  /* s1169: no run escapes the mesh pinch in 0.5 s, so a buffered jump leaves the rim before pinTime 0.35 kills */
-        }
         const out = this.scriptQ.shift(); if (out[1]) this.jcTap = this.fr; return out;
       }
       // s1010/s1011: keeps-chew hunt. When the level's transplants keep the chew (hour
@@ -202,13 +196,19 @@
       if (cur < 0 || cur === this.goal) return [0, false];
       const nxt = this.nextAfter(m, cur);
       if (nxt < 0) return [0, false];
+      // s1224: during a live pin, only accept search scripts whose clone sheds the pin.
+      // The ride-out bisect showed a mesh pinch (h3 gear-3) holds theta to the crush
+      // while a transient landing pin (h4 gear-9) releases as the wheel rotates; a
+      // script committed from a pin that never releases is the s1122 doomed plan again.
+      const livePin = m.pinned > 0.12;
+      const ts = (...a) => { const fr = tryScript(...a); return (fr.length && livePin && !scriptEscapesPin(m, dt, sub, fr, nxt)) ? [] : fr; };
       for (const run of (this.handicap ? [] : [1, -1, 0])) {
         for (const jump of [true, false]) {
-          let fr = tryScript(m, nxt, dt, sub, run, jump, run, 100000);
+          let fr = ts(m, nxt, dt, sub, run, jump, run, 100000);
           if (!fr.length && jump) {
             for (const run2 of [1, -1, 0]) {
               if (run2 === run) continue;
-              for (const sw of [6, 12, 18, 24, 30]) { fr = tryScript(m, nxt, dt, sub, run, jump, run2, sw); if (fr.length) break; }
+              for (const sw of [6, 12, 18, 24, 30]) { fr = ts(m, nxt, dt, sub, run, jump, run2, sw); if (fr.length) break; }
               if (fr.length) break;
             }
           }
@@ -227,15 +227,28 @@
         for (const pre of preList) {
           if (this.handicap && pre < this.reactFrames) continue;
           for (const run of [1, -1, 0]) {
-            let fr2 = tryScript(m, nxt, dt, sub, run, true, run, 100000, preRun, pre);
+            let fr2 = ts(m, nxt, dt, sub, run, true, run, 100000, preRun, pre);
             if (fr2.length && this.handicap && !this.robust(m, nxt, dt, sub, run, preRun, pre)) fr2 = [];
             if (!fr2.length) {  // s1090: flight-backpedal candidates - s1087 sweep landed g2 with run2=-1 flights where constant-run never did
-              fr2 = tryScript(m, nxt, dt, sub, run, true, -1, 100000, preRun, pre);
+              fr2 = ts(m, nxt, dt, sub, run, true, -1, 100000, preRun, pre);
               if (fr2.length && this.handicap && !this.robust(m, nxt, dt, sub, run, preRun, pre, -1)) fr2 = [];
             }
             if (fr2.length) return this.commit(m, nxt, fr2);
           }
         }
+      }
+      // s1224: empty-scriptQ pin walk-out, moved here from the hoisted guard. The whole
+      // cascade above runs first while pinned (h4 gear-9 landing: the executor re-plans
+      // the 9->10 hop and no guard is needed); only when every search failed and the
+      // pilot is STILL pinned does the s1169 walk-out fire (h3 3->4 mesh pinch, h2 fatal
+      // walk: nothing survives, so a buffered jump leaves the rim before pinTime 0.35).
+      if (m.onGear >= 0 && m.pinned > 0.12) {
+        this.cmLog(m, 'd3', null, null);
+        let anySafe = false; const hor = Math.trunc(0.5/dt);
+        for (let ri = 0; ri < 3 && !anySafe; ri++) { const rr = [0,1,-1][ri], c = clone(m); for (let f = 0; f < hor; f++) { for (let s2 = 0; s2 < sub; s2++) c.step(dt/sub, rr); if (c.fell || c.crushed || c.pinned > 0 || c.node() !== m.node()) break; } if (!c.fell && !c.crushed && c.pinned <= 0 && c.node() === m.node()) anySafe = true; }
+        this.waitNode = m.node(); this.waitT = dt;
+        if (anySafe) return waitPick(m, dt, sub, m.node(), dt);
+        return [0, true, 2];
       }
       // s1177: live-jump oracle. Scripted walk-then-jump searches cannot reach the launch
       // window on fast mesh pairs (h3 3->4: launch band -77..-38 deg vs pilot at -124 deg;
@@ -341,6 +354,26 @@
     }
     if (safe.length) return [safe[Math.trunc(waitT / 0.7) % safe.length], false];
     return best;
+  }
+  function scriptEscapesPin(m, dt, sub, q, target) {
+    if (!q.length) return false;
+    const c = clone(m);
+    c.probeLog = [];
+    // s1225: the old early return on the shed rode scripts whose TAIL killed the pilot
+    // (engine h3 n0: gear-3 pin ends t=2.77 q=40, script keeps riding, crushed t=2.98
+    // gear=-1 q=27 mid-mesh, 13 script steps later; the verdict never looked past the
+    // shed). Replay now runs to the script's end: ride only when the clone survives the
+    // whole queued tail (or ends on the committed target), drop the moment it dies.
+    let shed = false;
+    for (const fr of q) {
+      if (fr[1]) c.pressJump();
+      for (let s2 = 0; s2 < sub; s2++) {
+        c.step(dt / sub, fr[0]);
+        if (c.pinned <= 0) shed = true;
+        if (c.fell || c.crushed) return false;
+      }
+    }
+    return !c.fell && !c.crushed && (shed || c.node() === target);
   }
   function tryScript(m, target, dt, sub, run, jump, run2, sw, preRun = 0, pre = 0) {
     const fr = tryScript0(m, target, dt, sub, run, jump, run2, sw, preRun, pre);
