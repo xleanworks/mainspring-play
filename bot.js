@@ -58,11 +58,14 @@
   }
   function tryScript0(m, target, dt, sub, run, jump, run2, sw, preRun = 0, pre = 0) {
     const c = clone(m), frames = []; let left = false;
+    const __dbg = (typeof window !== 'undefined' ? window : globalThis).__CBR2;
+    if (__dbg) console.log('CALL', target, preRun, pre, 'start', c.pos.x.toFixed(6), c.pos.y.toFixed(6), c.vel.x.toFixed(6), c.vel.y.toFixed(6), 'og', c.onGear, 'pinned', c.pinned.toFixed(4), 'killY', c.killY);
     for (let f = 0; f < 240 + pre; f++) {
       const r = f < pre ? preRun : (f - pre < sw ? run : run2), j = jump && f === pre;
       if (j) c.pressJump();
       for (let s = 0; s < sub; s++) c.step(dt / sub, r);
       frames.push([r, j]);
+      if (__dbg && f >= 10 && f <= 45) console.log('FR', f, c.pos.x.toFixed(6), c.pos.y.toFixed(6), c.vel.x.toFixed(6), c.vel.y.toFixed(6), 'og', c.onGear, 'ol', c.onLedge, 'fell', c.fell?1:0, 'cr', c.crushed?1:0, 'pin', c.pinned.toFixed(4));
       if (c.fell || c.crushed) { if (typeof window !== 'undefined') { const _k = target + ':fell'; (window.__HREJ = window.__HREJ || {})[_k] = (window.__HREJ[_k] || 0) + 1; } return []; }
       const n = c.node();
       if (n < 0) left = true;
@@ -98,7 +101,7 @@
   }
   class Bot {
     // s1010: keeps-chew hunt state (hour five's coupling): see decide().
-    constructor() { this.path = []; this.goal = -1; this.scriptQ = []; this.committedTo = -1; this.jc = -1; this.jcTap = -99; this.fr = 0; this.commits = 0; this.handicap = false; this.reactFrames = 12; this.marginFrames = 2; this.scratch = null; this.waitNode = -1; this.waitT = 0; this.huntNode = -2; this.realGoal = -1; this.lastTransplants = -1; this.blocked = []; this.blockedAlways = false; this.wasAir = false; this.tapT = 0; this.tapNow = false; this.tapBeetle = null; }  // s1011: -2 = need a pick, -1 = hunt ended; tap state, see decide()  // s1011: blocked-hop memory, see decide()
+    constructor() { this.path = []; this.goal = -1; this.scriptQ = []; this.committedTo = -1; this.jc = -1; this.jcTap = -99; this.fr = 0; this.commits = 0; this.handicap = false; this.reactFrames = 12; this.marginFrames = 2; this.scratch = null; this.waitNode = -1; this.waitT = 0; this.huntNode = -2; this.realGoal = -1; this.lastTransplants = -1; this.blocked = []; this.blockedAlways = false; this.wasAir = false; this.tapT = 0; this.tapNow = false; this.tapBeetle = null; this.failF = 0; this.rerouteCd = 0; }  // s1267: s233 stale-path reroute counters  // s1011: -2 = need a pick, -1 = hunt ended; tap state, see decide()  // s1011: blocked-hop memory, see decide()
     plan(m, start, to) { const __ok0 = route(m, start, to, this.blocked); let __ok = __ok0, __fb = 0; if (!__ok.length && this.blocked.length) { __ok = route(m, start, to, []); if (__ok.length) { this.blocked = []; this.huntNode = -2; __fb = 1; } } if (typeof window !== 'undefined' && window.__DC && window.__DC.length < 800) window.__DC.push(['p', +m.t.toFixed(2), start, to, __ok.length > 0 ? 1 : 0, __ok.length, __fb]); if (typeof window !== 'undefined') { window.__PLOG=window.__PLOG||[]; if(window.__PLOG.length<200)window.__PLOG.push(['p', +m.t.toFixed(2), start, to, __ok.length > 0 ? 1 : 0, __ok.length, __fb]); } this.goal = to; this.path = __ok; this.lastLen = __ok.length; return __ok.length > 0; }
     nextAfter(m, cur) {
       let k = this.path.indexOf(cur);
@@ -116,7 +119,7 @@
       }
       return true;
     }
-    commit(m, nxt, fr) { this.cmLog(m, 'c', nxt, fr); const q0 = this.scriptQ.length; this.committedTo = nxt; this.commits++; this.scriptQ = fr; if (typeof window !== 'undefined' && window.__PROBE && (window.__SQ = window.__SQ || []).length < 60) window.__SQ.push({ at: this.fr, q0, t: +m.t.toFixed(2), q: fr.map(f => [f[0], f[1] ? 1 : 0]) }); if (typeof window !== 'undefined' && window.__PROBE && (window.__SIM = window.__SIM || []) && window.__SIM.length < 6 && ((m.node() === 1 && nxt === 2) || (m.node() === 3 && nxt === 12) || (m.node() === 13 && nxt === 1)) && this._dt) { const c = clone(m), traj = []; for (let f = 0; f < fr.length; f++) { const rr = fr[f][0], jj = fr[f][1]; if (jj) c.pressJump(); for (let s2 = 0; s2 < this._sub; s2++) c.step(this._dt / this._sub, rr); traj.push([+c.t.toFixed(2), +(c.theta * 57.29578).toFixed(1), c.onGear, +c.vel.x.toFixed(0), rr, jj ? 1 : 0, +c.pos.x.toFixed(1), +c.pos.y.toFixed(1), +c.vel.y.toFixed(0)]); } window.__SIM.push({ at: this.fr, t0: +m.t.toFixed(2), th0: +(m.theta * 57.29578).toFixed(1), traj }); } const out = this.scriptQ.shift(); if (out[1]) this.jcTap = this.fr; return out; }
+    commit(m, nxt, fr) { this.cmLog(m, 'c', nxt, fr); const q0 = this.scriptQ.length; this.committedTo = nxt; this.failF = 0; this.commits++; this.scriptQ = fr; if (typeof window !== 'undefined' && window.__PROBE && (window.__SQ = window.__SQ || []).length < 60) window.__SQ.push({ at: this.fr, q0, t: +m.t.toFixed(2), q: fr.map(f => [f[0], f[1] ? 1 : 0]) }); if (typeof window !== 'undefined' && window.__PROBE && (window.__SIM = window.__SIM || []) && window.__SIM.length < 6 && ((m.node() === 1 && nxt === 2) || (m.node() === 3 && nxt === 12) || (m.node() === 13 && nxt === 1)) && this._dt) { const c = clone(m), traj = []; for (let f = 0; f < fr.length; f++) { const rr = fr[f][0], jj = fr[f][1]; if (jj) c.pressJump(); for (let s2 = 0; s2 < this._sub; s2++) c.step(this._dt / this._sub, rr); traj.push([+c.t.toFixed(2), +(c.theta * 57.29578).toFixed(1), c.onGear, +c.vel.x.toFixed(0), rr, jj ? 1 : 0, +c.pos.x.toFixed(1), +c.pos.y.toFixed(1), +c.vel.y.toFixed(0)]); } window.__SIM.push({ at: this.fr, t0: +m.t.toFixed(2), th0: +(m.theta * 57.29578).toFixed(1), traj }); } const out = this.scriptQ.shift(); if (out[1]) this.jcTap = this.fr; return out; }
     cmLog(m, k, nxt, fr) { if (typeof window === 'undefined' || !window.__PROBE || !window.__CM || window.__CM.length > 400) return; window.__CM.push({ k, t:+m.t.toFixed(2), nd:m.node(), og:m.onGear, ol:m.onLedge, th:+(m.theta*57.29578).toFixed(1), vx:+m.vel.x.toFixed(1), n:(nxt==null?this.committedTo:nxt), q:(fr==null?this.scriptQ.length:fr.length), ji:(fr?fr.findIndex(f=>f[1]):-1) }); }  // s1086: probe-only commit/drop/hold boundary log for the h12 trace
     decide(m, dt, sub, rust) { this._dt = dt; this._sub = sub;  // s1094: stashed for commit()'s sim-vs-live trace
       if (typeof window !== 'undefined') { window.__DEC = window.__DEC || []; if (window.__PROBE && window.__DEC.length < 4000) window.__DEC.push([+m.t.toFixed(2), this.scriptQ.length, m.onGear, m.jumpCount|0, this.committedTo|0]); }  // s1141: probe-gated, now self-initializing
@@ -312,6 +315,17 @@
         return [run, false];
       }
       if (typeof window !== 'undefined') { window.__HFAIL = window.__HFAIL || []; if (window.__HFAIL.length < 200) window.__HFAIL.push([+m.t.toFixed(2), cur, nxt, this.path.join('>'), this.committedTo]); }  // s1172: hop-search fell through - log what the executor was asked to land
+      // s1267: s233 stale-path reroute, ported from the engine pilot. Nothing landed
+      // for ~0.75 s; the planned path is likely stale (wheel speeds moved under it).
+      // Rebuild the route from the live mech; a truly unreachable goal costs one
+      // route() call per 2 s, not per frame. Unconditional (no keeps-chew gate):
+      // the engine's s1011 blocked-hop memory nests inside this, gated separately.
+      this.failF++; if (this.rerouteCd > 0) this.rerouteCd--;
+      if (this.failF >= 45 && this.rerouteCd <= 0) {
+        const fresh = route(m, cur, this.goal, this.blocked);
+        if (fresh.length) this.path = fresh;
+        this.rerouteCd = 120; this.failF = 0;
+      }
       if (cur !== this.waitNode) { this.waitNode = cur; this.waitT = 0; }
       this.waitT += dt;
       // s1011: blocked-hop memory (keeps-chew gate only, so shipped hours keep their

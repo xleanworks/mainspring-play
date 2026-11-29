@@ -79,7 +79,6 @@
               if (Array.isArray(q)) { if (q[0] >= 0 && q[0] < m.train.teeth.length) { b.gear = q[0];
                 if (q.length > 1) { b.a = q[1]; b.spawnA = q[1]; b.pos = this.rimPos(m, b); } } }
               else if (q >= 0 && q < m.train.teeth.length) b.gear = q; }
-          }
             // s217: the wave lands whole: the next waveSize-1 dead chewers come back at the
             // same tick on the queue's next entries, so two fronts can demand cover at once
             for (let w = 1; w < this.waveSize && this.seizedBy < 0 && this.jammedBy < 0; w++) {
@@ -94,6 +93,7 @@
                 else if (q2 >= 0 && q2 < m.train.teeth.length) o.gear = q2; }
               o.pos = this.rimPos(m, o);
             }
+          }
           // s192: plain rust beetle respawn: own gear, own angle, ring reset, same seize/jam guards
           if (b.chew <= 0 && this.rustRespawnS > 0 && this.seizedBy < 0 && this.jammedBy < 0 && b.goneT >= this.rustRespawnS) {
             b.state = 'alive'; b.rust = 0; b.a = b.spawnA; b.pos = this.rimPos(m, b);
@@ -118,7 +118,7 @@
         if (b.chew > 0 && this.jammedBy < 0) {
           b.chewT += dt;
           while (b.chewT >= b.chew && this.jammedBy < 0 && this.t - this.lastBiteT >= this.minBiteGap) {
-            b.chewT -= b.chew; m.train.setTeeth(b.gear, m.train.teeth[b.gear] - 1); b.bites++; this.bites++;if (m.gripRpm > 0) { let gbad = false; for (let gk = 0; gk < m.train.teeth.length; gk++) { if (Math.abs(m.train.rpm(gk)) >= m.gripRpm) { gbad = true; break; } }if (gbad) m.train.setTeeth(b.gear, m.train.teeth[b.gear] + 1); }
+            b.chewT -= b.chew; m.train.setTeeth(b.gear, m.train.teeth[b.gear] - 1); b.bites++; this.bites++;  // s1263: the engine keeps beetle bites even above the grip line (the slide is the cost); the s1156 bite-revert was a JS-only divergence
             this.lastBiteT = this.t; this.biteTimes.push(this.t); if (m.train.isJammed(b.gear)) this.jammedBy = k;
             if (this.chewEscalate < 1) b.chew = Math.max(0.4, b.chew * this.chewEscalate);  // s217
           }
@@ -282,11 +282,10 @@
       else for (let s = 1; s < opts.length; s++) cand.push(opts[(k + s) % opts.length]);
       const rpmPre = Math.abs(g.rpm(i));  // s1052: captured pre-tap for the predictive tap guard
       for (const c of cand) { g.setTeeth(i, c); this.relayout(); if (overlaps(m, g).length === 0) break; g.setTeeth(i, old); this.relayout(); }
-      // s1052: the predictive tap guard (s1051 amendment): refuse the tap when the resulting
-      // teeth would push the tapped wheel past the grip line while the tapper stands on it -
-      // the same predicate as the s218 fling (abs rpm >= grip), the s218 refusal shape (the
-      // tap lands as a no-op, n === old, "that gear would throw you off").
-      if (this.mechGripRpm > 0 && g.teeth[i] !== old) { let gbad = false; for (let gk = 0; gk < g.teeth.length; gk++) { if (Math.abs(g.rpm(gk)) >= this.mechGripRpm) { gbad = true; break; } } if (gbad) { g.setTeeth(i, old); this.relayout(); } }
+      // s1263: the s1052 predictive tap guard removed - the engine's remesh tap (dump_bot.gd
+      // tap_current, and the game's own) has NO grip refusal; the tap lands and the grip
+      // throws the tapper in the mechanic step. The s218 "no grip, no tap" refusal lives on
+      // the STOMP (tap_stomp, rpm checked pre-stomp), not on re-mesh.
       this.rate = lv.clockRate(g); return g.teeth[i];
     }
     // s202: THE RACK. Pull the striking train's rope: the hammer falls now and the toll shock

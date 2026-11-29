@@ -118,6 +118,7 @@
       return false;
     }
     die(byPinch) {
+      if (typeof window !== 'undefined' && window.__CBR2 && this.isClone) console.log('KILL', byPinch?1:0, 't', this.t.toFixed(4), 'pos', this.pos.x.toFixed(6), this.pos.y.toFixed(6), 'vel', this.vel.x.toFixed(6), this.vel.y.toFixed(6), 'og', this.onGear, 'pinned', this.pinned.toFixed(4), 'killY', this.killY, 'fell', this.fell, 'crushed', this.crushed);
       const dg = this.onGear, dl = this.onLedge;
       this.deaths++; if (byPinch) this.crushed = true; else this.fell = true;
       // s238: a fell-loop shows here as repeated fells close in t at the same last_safe spot
