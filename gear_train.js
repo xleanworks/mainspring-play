@@ -8,6 +8,7 @@
     constructor() {
       this.teeth = []; this.parent = []; this.jamThreshold = []; this.driverRpm = 6.0;
       this.idlerChild = -1; this.idlerIn = false; this.idlerFactor = 1.0; this.idlerCool = 0.0;
+      this.escapFrozen = false;  // s1358: set by Hour.step each tick while the escapement lock holds
     }
     addGear(t, p = -1) {
       if (!(t > 0)) throw new Error('teeth must be > 0');
@@ -28,6 +29,7 @@
       if (i === this.idlerChild) v *= this.idlerFactor;
       return v;
     }
+    rpmView(i) { return this.escapFrozen ? 0.0 : this.rpm(i); }  // s1358: the frozen view the lock world reads; clockRate and the lap clock keep true rpm()
     throwIdler() {
       if (this.idlerChild < 0 || this.idlerCool > 0.0) return false;
       this.idlerIn = !this.idlerIn; this.idlerCool = IDLER_COOL; return true;

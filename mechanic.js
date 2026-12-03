@@ -33,12 +33,13 @@
       this.t = 0; this.deathLog = [];  // s238: fell-loop telemetry - every death logged with t, cause, spot, gear
       this.respawnDelay = 0; this.respawnWait = 0;
     }
-    omega(i) { return this.train.rpm(i) / 60 * TAU; }
+    omega(i) { return this.rpmView(i) / 60 * TAU; }  rpmView(i) { return this.escapOwn === undefined ? this.train.rpmView(i) : (this.escapOwn ? 0.0 : this.train.rpm(i)); }  // s1360: a trial mech (escapOwn set by escTick) reads its OWN clock: frozen reads 0, unfrozen reads true rpm - the old fallback leaked the live train's flag into trials whose clock had wrapped past the release, so doomed landings looked legal in-trial and got committed (s1359 probe deaths)  // s1359: a trial mech carries its own lock flag (escapOwn), so a trial never stomps the live train's flag; the live mech has none and reads the train's truth
+  // s1358: the lock freezes carry
     surfaceVelocity(i, a) { return mul(V(-Math.sin(a), Math.cos(a)), this.omega(i) * this.gearR[i]); }
     rim(i, a) { return add(this.gearPos[i], mul(V(Math.cos(a), Math.sin(a)), this.gearR[i])); }
     placeOn(i, a = UP) { this.onLedge = -1; this.onGear = i;
       // s229: a wheel above the grip line cannot be stood on, so it is never the respawn point.
-      if (!(this.gripRpm > 0 && Math.abs(this.train.rpm(i)) >= this.gripRpm)) this.lastSafe = i; this.theta = a; this.vel = V(0, 0); this.pos = this.rim(i, a); }
+      if (!(this.gripRpm > 0 && Math.abs(this.rpmView(i)) >= this.gripRpm)) this.lastSafe = i; this.theta = a; this.vel = V(0, 0); this.pos = this.rim(i, a); }  // s1358: rpmView - fast wheels are standable during the lock
     pressJump() { this.buffered = this.jumpBuffer; }
     step(dt, runDir, braced = false) {
       this.t += dt;
@@ -90,7 +91,7 @@
           const n = len(d) > 0.001 ? norm(d) : V(0, -1), a = Math.atan2(n.y, n.x);
           if (typeof window !== 'undefined' && window.__PROBE && (this.probeLog.length < 400)) if (this.probeLog.length >= 400) this.probeLog.shift(); this.probeLog.push({t:Math.round(this.t*100)/100, src:this.isClone?'c':'r', g:i, a:Math.round(a*57.3), arc:Math.round(arcDist(a,UP)*57.3), vy:Math.round(this.vel.y), land:!!(this.vel.y >= 0 && arcDist(a, UP) <= this.walkArc)});
           if (this.vel.y >= 0 && arcDist(a, UP) <= this.walkArc) {
-            this.onGear = i; if (!(this.gripRpm > 0 && Math.abs(this.train.rpm(i)) >= this.gripRpm)) this.lastSafe = i; this.theta = a; this.pos = add(this.gearPos[i], mul(n, this.gearR[i]));
+            this.onGear = i; if (!(this.gripRpm > 0 && Math.abs(this.rpmView(i)) >= this.gripRpm)) this.lastSafe = i; this.theta = a; this.pos = add(this.gearPos[i], mul(n, this.gearR[i]));  // s1358: rpmView - fast wheels are landable during the lock
             this.vel = V(0, 0); this.airCarry = 0;
             if (this.buffered > 0) this.jumpFrom(i);
             return true;

@@ -21,13 +21,18 @@
     else { m.placeOn(i, a); if (m.pinchGear() >= 0) return -1; }
     if (jump) m.pressJump();
     let left = false;
+    const esc = escSeed(src);
     for (let k = 0; k < 240; k++) {
-      m.step(1 / 60, k < sw ? rd : rd2);
+      m.step(1 / 60, k < sw ? rd : rd2); escTick(m, esc);
       if (m.crushed || m.fell) return -1;
       if (m.node() < 0) left = true; else if (left) return m.node();
     }
     return -1;
   }
+  function escSeed(m) { const e = m.train && m.train.escap; return e ? { p: e.p, lock: e.lock, cue: e.cue, ph: e.ph } : null; }  // s1359: a trial-local copy of the escap clock (live ph is never mutated)
+  function escTick(m, esc) { if (!esc) return; esc.ph += 1 / 60; if (esc.ph >= esc.p) esc.ph -= esc.p; m.escapOwn = esc.ph >= esc.p - esc.lock;  // s1361: the trial clock now matches Hour.step's order (advance, then the mech reads the new phase)
+    // s1361: the grip fling lived ONLY in Hour.step, so trials never flung: doomed land-and-hold scripts on fast wheels looked legal in-trial and got committed, then live the lock release flung the pilot off (the h14 bounce loop). Trials now fling exactly as the hour does.
+    if (m.gripRpm > 0 && m.onGear >= 0 && !m.fell && Math.abs(m.rpmView(m.onGear)) >= m.gripRpm) { const sv = m.surfaceVelocity(m.onGear, m.theta); m.vel = { x: sv.x + Math.cos(m.theta) * 90, y: sv.y + Math.sin(m.theta) * 90 }; m.airCarry = sv.x; m.onGear = -1; m.coyote = m.coyoteTime; } }  // s1359: advance the trial's own clock; the flag lands on the MECH (trials share the live train, so a train write would stomp the live lock)
   function movesFrom(m, i) {
     const out = [];
     for (let k = 0; k < 9; k++) {
@@ -45,25 +50,36 @@
         }
       }
     }
+    if (typeof window !== 'undefined' && window.__PROBE && i === 2) { const key = out.join(',') + '@' + Math.floor(m.t / 3); if (!(window.__MFSET = window.__MFSET || new Set()).has(key)) { window.__MFSET.add(key); (window.__MF = window.__MF || []).push([+m.t.toFixed(2), i, out.join(',')]); } }  // s1364: probe-only adjacency recording for gear 2
     return out;
   }
   // s1011: blocked - directed edges the executor could not land (see Bot.decide); the
   // router plans around them. Empty by default, so shipped hours keep their baseline paths.
   function route(m, start, to, blocked = []) {
+    if (m.train && m.train.escap) m.train.escapFrozen = m.train.escap.ph >= m.train.escap.p - m.train.escap.lock;  // s1359: route always reads live lock truth, never a trial's leftover flag
+    const __cue = !!(m.train && m.train.escap && m.train.escap.ph >= m.train.escap.p - m.train.escap.lock - m.train.escap.cue && m.train.escap.ph < m.train.escap.p - m.train.escap.lock);  // s1363: in the cue a jump launched now lands after the lock freezes the wheels, so og nodes are routeable again (the oglate check still gates every real trial)
     const prev = new Map([[start, -1]]), q = [start], __rej = [];
-    while (q.length) { const n = q.shift(); if (n === to) break; for (const k of movesFrom(m, n)) { if (blocked.includes(n + '>' + k)) { __rej.push([n, k, 'blk']); continue; } if (!prev.has(k)) { if (m.gripRpm > 0 && k < m.gearPos.length && k !== start && Math.abs(m.train.rpm(k)) >= m.gripRpm) { __rej.push([n, k, +Math.abs(m.train.rpm(k)).toFixed(1)]); continue; } prev.set(k, n); q.push(k); } } }  // s229: the grip line - a fast wheel is no route node (start exempt)
+    while (q.length) { const n = q.shift(); if (n === to) break; for (const k of movesFrom(m, n)) { if (blocked.includes(n + '>' + k)) { __rej.push([n, k, 'blk']); continue; } if (!prev.has(k)) { if (m.gripRpm > 0 && k < m.gearPos.length && k !== start && !__cue && Math.abs(m.train.rpmView(k)) >= m.gripRpm) { __rej.push([n, k, +Math.abs(m.train.rpmView(k)).toFixed(1)]); continue; } prev.set(k, n); q.push(k); } } }  // s229: the grip line - a fast wheel is no route node (start exempt)
     if (!prev.has(to)) { if (typeof window !== 'undefined' && window.__PROBE) { window.__PREJ = window.__PREJ || []; if (window.__PREJ.length < 100) window.__PREJ.push([+m.t.toFixed(2), start, to, __rej.slice(0, 24)]); } return []; }
     const out = [to]; while (prev.get(out[0]) >= 0) out.unshift(prev.get(out[0]));
     return out;
   }
+  let HAZ = []; // s1334: the haz rejection itself must be window-independent - the browser gate made the shipped pilot differ from the engine/test pilot (h8 lost without it, won with it).
+// s1293: real death clusters (gear-matched world spots), shared by search + commit
   function tryScript0(m, target, dt, sub, run, jump, run2, sw, preRun = 0, pre = 0) {
+    // s1361: W2 at the sweep level - a crossing whose landing lands on an over-grip
+    // wheel inside the last 0.4 s of the lock is impossible (the release flings the
+    // pilot off). Reject up front with :oglate instead of burning trial candidates on
+    // it (:w0/:fell churn, the T11 churn failure). Escap hours only.
+    const esc0 = escSeed(m); if (esc0 && m.gripRpm > 0 && target < m.gearPos.length && Math.abs(m.train.rpm(target)) >= m.gripRpm && esc0.p - esc0.ph < 0.4) { if (typeof window !== 'undefined') { (window.__HREJ = window.__HREJ || {})[target + ':oglate'] = (window.__HREJ[target + ':oglate'] || 0) + 1; } return []; }
     const c = clone(m), frames = []; let left = false;
     const __dbg = (typeof window !== 'undefined' ? window : globalThis).__CBR2;
     if (__dbg) console.log('CALL', target, preRun, pre, 'start', c.pos.x.toFixed(6), c.pos.y.toFixed(6), c.vel.x.toFixed(6), c.vel.y.toFixed(6), 'og', c.onGear, 'pinned', c.pinned.toFixed(4), 'killY', c.killY);
+    const esc = escSeed(m);
     for (let f = 0; f < 240 + pre; f++) {
       const r = f < pre ? preRun : (f - pre < sw ? run : run2), j = jump && f === pre;
       if (j) c.pressJump();
-      for (let s = 0; s < sub; s++) c.step(dt / sub, r);
+      for (let s = 0; s < sub; s++) c.step(dt / sub, r); escTick(c, esc);
       frames.push([r, j]);
       if (__dbg && f >= 10 && f <= 45) console.log('FR', f, c.pos.x.toFixed(6), c.pos.y.toFixed(6), c.vel.x.toFixed(6), c.vel.y.toFixed(6), 'og', c.onGear, 'ol', c.onLedge, 'fell', c.fell?1:0, 'cr', c.crushed?1:0, 'pin', c.pinned.toFixed(4));
       if (c.fell || c.crushed) { if (typeof window !== 'undefined') { const _k = target + ':fell'; (window.__HREJ = window.__HREJ || {})[_k] = (window.__HREJ[_k] || 0) + 1; } return []; }
@@ -75,6 +91,27 @@
         // t5.4 fell on the early gear-3 hop, ~1 in 3 runs). Require margin: land well
         // inside the walkable arc, early game only so shipped-hour baselines stay put.
         if (m.t < 12 && c.gearR && c.gearR[n] !== undefined && MSM.arcDist(c.theta, -Math.PI / 2) * 57.29578 > c.walkArc * 57.29578 * 0.72) { if (typeof window !== 'undefined') { const _k = target + ':arc'; (window.__HREJ = window.__HREJ || {})[_k] = (window.__HREJ[_k] || 0) + 1; } return []; }
+        /* s1293: search-time hazard rejection. Reject a script whose LANDING sits on a real
+           death cluster HERE, so the search advances past it to other pre values instead of
+           proposing the same trap script every frame (commit-time rejection alone loops). */
+        if (HAZ.length) { for (const hz of HAZ) { const dx = c.pos.x - hz[0], dy = c.pos.y - hz[1]; if (n === hz[2] && dx * dx + dy * dy < 36) { if (typeof window !== 'undefined') { (window.__HREJ = window.__HREJ || {})[target + ':haz'] = (window.__HREJ[target + ':haz'] || 0) + 1; } return []; } } }
+        // s1360: escap invariant W2 - never END a script standing on an over-grip wheel
+        // with the release too close to hop out (s1359: the pilot landed a fast wheel
+        // mid-lock and was flung at the release). The trial clock esc knows the phase;
+        // c.escapOwn true means the landing happened inside the lock.
+        if (esc && m.gripRpm > 0 && target < m.gearPos.length && c.escapOwn && Math.abs(m.train.rpm(target)) >= m.gripRpm && esc.p - esc.ph < 0.4) { if (typeof window !== 'undefined') { (window.__HREJ = window.__HREJ || {})[target + ':oglate'] = (window.__HREJ[target + ':oglate'] || 0) + 1; } return []; }
+        // s1361: require a STABLE landing - 10 consecutive frames still on the target.
+        // A one-frame rim graze used to count as a landing (the trial ended on the graze,
+        // the live pilot slid off and fell back: the 8.02 ledge->1 commit ended on gear 0).
+        // Escap hours only: shipped baselines elsewhere must not move.
+        if (esc) { for (let k2 = 0; k2 < 10; k2++) { for (let s2 = 0; s2 < sub; s2++) c.step(dt / sub, r); escTick(c, esc); frames.push([r, false]);
+          if (c.fell || c.crushed) { if (typeof window !== 'undefined') { const _k = target + ':fell'; (window.__HREJ = window.__HREJ || {})[_k] = (window.__HREJ[_k] || 0) + 1; } return []; }
+          if (c.node() !== target) { if (typeof window !== 'undefined') { const _k = target + ':w' + c.node(); (window.__HREJ = window.__HREJ || {})[_k] = (window.__HREJ[_k] || 0) + 1; } return []; } }
+        // s1361: a ledge target must end AT REST, well inside the ledge: a script that
+        // ends mid-walk coasts off the edge once the queue empties (the 10.92 target-11
+        // script walked the pilot off the world edge and fell, T11 death).
+        if (target >= m.gearPos.length) { const L = c.ledges[target - m.gearPos.length]; if (Math.abs(c.vel.x) > 6 || Math.abs(c.vel.y) > 6 || c.pos.x < L.x + 6 || c.pos.x > L.x + L.w - 6) { if (typeof window !== 'undefined') { const _k = target + ':ledgewalk'; (window.__HREJ = window.__HREJ || {})[_k] = (window.__HREJ[_k] || 0) + 1; } return []; } }
+        }
         return frames;
       }
       else if (!jump && f > 40 + pre) { if (typeof window !== 'undefined') { const _k = target + ':walk40'; (window.__HREJ = window.__HREJ || {})[_k] = (window.__HREJ[_k] || 0) + 1; } return []; }
@@ -101,7 +138,7 @@
   }
   class Bot {
     // s1010: keeps-chew hunt state (hour five's coupling): see decide().
-    constructor() { this.path = []; this.goal = -1; this.scriptQ = []; this.committedTo = -1; this.jc = -1; this.jcTap = -99; this.fr = 0; this.commits = 0; this.handicap = false; this.reactFrames = 12; this.marginFrames = 2; this.scratch = null; this.waitNode = -1; this.waitT = 0; this.huntNode = -2; this.realGoal = -1; this.lastTransplants = -1; this.blocked = []; this.blockedAlways = false; this.wasAir = false; this.tapT = 0; this.tapNow = false; this.tapBeetle = null; this.failF = 0; this.rerouteCd = 0; }  // s1267: s233 stale-path reroute counters  // s1011: -2 = need a pick, -1 = hunt ended; tap state, see decide()  // s1011: blocked-hop memory, see decide()
+    constructor(opts) { this.legacy = !!(opts && opts.legacy); this.path = []; this.goal = -1; this.scriptQ = []; this.committedTo = -1; this.jc = -1; this.jcTap = -99; this.fr = 0; this.commits = 0; this.handicap = false; this.reactFrames = 12; this.marginFrames = 2; this.scratch = null; this.waitNode = -1; this.waitT = 0; this.huntNode = -2; this.realGoal = -1; this.lastTransplants = -1; this.blocked = []; this.blockedAlways = false; this.wasAir = false; this.tapT = 0; this.tapNow = false; this.tapBeetle = null; this.failF = 0; this.rerouteCd = 0; this.edgeFail = {}; this.lastEk = null; this.lastEkFr = -9999; this.waitEdgeT = 0; }  // s1305: repeated-commit bounce memory  // s1267: s233 stale-path reroute counters  // s1011: -2 = need a pick, -1 = hunt ended; tap state, see decide()  // s1011: blocked-hop memory, see decide()
     plan(m, start, to) { const __ok0 = route(m, start, to, this.blocked); let __ok = __ok0, __fb = 0; if (!__ok.length && this.blocked.length) { __ok = route(m, start, to, []); if (__ok.length) { this.blocked = []; this.huntNode = -2; __fb = 1; } } if (typeof window !== 'undefined' && window.__DC && window.__DC.length < 800) window.__DC.push(['p', +m.t.toFixed(2), start, to, __ok.length > 0 ? 1 : 0, __ok.length, __fb]); if (typeof window !== 'undefined') { window.__PLOG=window.__PLOG||[]; if(window.__PLOG.length<200)window.__PLOG.push(['p', +m.t.toFixed(2), start, to, __ok.length > 0 ? 1 : 0, __ok.length, __fb]); } this.goal = to; this.path = __ok; this.lastLen = __ok.length; return __ok.length > 0; }
     nextAfter(m, cur) {
       let k = this.path.indexOf(cur);
@@ -119,12 +156,122 @@
       }
       return true;
     }
-    commit(m, nxt, fr) { this.cmLog(m, 'c', nxt, fr); const q0 = this.scriptQ.length; this.committedTo = nxt; this.failF = 0; this.commits++; this.scriptQ = fr; if (typeof window !== 'undefined' && window.__PROBE && (window.__SQ = window.__SQ || []).length < 60) window.__SQ.push({ at: this.fr, q0, t: +m.t.toFixed(2), q: fr.map(f => [f[0], f[1] ? 1 : 0]) }); if (typeof window !== 'undefined' && window.__PROBE && (window.__SIM = window.__SIM || []) && window.__SIM.length < 6 && ((m.node() === 1 && nxt === 2) || (m.node() === 3 && nxt === 12) || (m.node() === 13 && nxt === 1)) && this._dt) { const c = clone(m), traj = []; for (let f = 0; f < fr.length; f++) { const rr = fr[f][0], jj = fr[f][1]; if (jj) c.pressJump(); for (let s2 = 0; s2 < this._sub; s2++) c.step(this._dt / this._sub, rr); traj.push([+c.t.toFixed(2), +(c.theta * 57.29578).toFixed(1), c.onGear, +c.vel.x.toFixed(0), rr, jj ? 1 : 0, +c.pos.x.toFixed(1), +c.pos.y.toFixed(1), +c.vel.y.toFixed(0)]); } window.__SIM.push({ at: this.fr, t0: +m.t.toFixed(2), th0: +(m.theta * 57.29578).toFixed(1), traj }); } const out = this.scriptQ.shift(); if (out[1]) this.jcTap = this.fr; return out; }
+    commit(m, nxt, fr) { /* s1291: refuse scripts whose END position lands on a real death cluster (r=6, gear-matched) */
+      // s1361: ledge targets must end AT REST well inside the ledge. The 10.92 target-11
+      // oracle script ran 90 blind run-frames after the jump, walked the pilot off the
+      // world edge and fell (T11 death). Replay the whole script and demand a still pilot
+      // inside the ledge bounds; a mid-walk end state coasts off the edge once q empties.
+      if (escSeed(m) && nxt >= m.gearPos.length && this._dt && !this.legacy) { const cL = clone(m); const escL = escSeed(m); for (const f of fr) { if (f[1]) cL.pressJump(); cL.step(this._dt / this._sub, f[0]); escTick(cL, escL); } const LL = cL.ledges[nxt - m.gearPos.length]; if (cL.fell || cL.crushed || Math.abs(cL.vel.x) > 6 || Math.abs(cL.vel.y) > 6 || cL.pos.x < LL.x + 6 || cL.pos.x > LL.x + LL.w - 6) { if (typeof window !== 'undefined') { (window.__HREJ = window.__HREJ || {})[nxt + ':ledgewalk'] = (window.__HREJ[nxt + ':ledgewalk'] || 0) + 1; } return []; } }
+      if (HAZ.length && this._dt && !this.legacy) { const c = clone(m); const esc = escSeed(m); for (const f of fr) { if (f[1]) c.pressJump(); c.step(this._dt / this._sub, f[0]); escTick(c, esc); } for (const hz of HAZ) { const dx = c.pos.x - hz[0], dy = c.pos.y - hz[1]; if (c.onGear === hz[2] && dx * dx + dy * dy < 36) { this.cmLog(m, 'hz', null, null); return [0, false, 0]; } } }
+      if (typeof window !== 'undefined' && window.__PRED && nxt >= 0) { const c2 = clone(m), esc2 = escSeed(m); const traj = []; for (const f of fr) { if (f[1]) c2.pressJump(); for (let s3 = 0; s3 < (this._sub || 1); s3++) c2.step((this._dt || 1 / 60) / (this._sub || 1), f[0]); escTick(c2, esc2); traj.push([+c2.pos.x.toFixed(2), +c2.pos.y.toFixed(2), c2.onGear, +c2.vel.x.toFixed(1), +c2.vel.y.toFixed(1), +(c2.theta * 57.29578).toFixed(1), c2.onGear >= 0 ? +c2.rpmView(c2.onGear).toFixed(2) : -9]); } (window.__PRED = window.__PRED || []).push({ t: +m.t.toFixed(2), nxt, node: c2.node(), x: +c2.pos.x.toFixed(1), y: +c2.pos.y.toFixed(1), own: c2.escapOwn === undefined ? -1 : (c2.escapOwn ? 1 : 0), og: m.onGear, ol: m.onLedge, frz: m.train && m.train.escapFrozen ? 1 : 0, ph: esc2 ? +esc2.ph.toFixed(2) : -1, q: fr.length, traj: traj.slice(0, 160), probe: (c2.probeLog || []).slice(-90).map(e => [e.src, e.g, e.a, e.arc, e.vy, e.land ? 1 : 0]) }); }
+      const ekC = m.node() + '>' + nxt; const __pf = this._pf = this._pf || {}; const __pfF = __pf[ekC] != null ? __pf[ekC] : -9999; if (this.fr - __pfF < 300) { this.edgeFail[ekC] = (this.edgeFail[ekC] || 0) + 1; } __pf[ekC] = this.fr;  // s1321: per-edge strike window 5 s; alternating bounce cycles (2>3,3>x) defeated the consecutive-only check
+      this.lastEk = ekC; this.lastEkFr = this.fr; this.cmLog(m, 'c', nxt, fr); const q0 = this.scriptQ.length; this.committedTo = nxt; this.failF = 0; this.commits++; this.scriptQ = fr; if (typeof window !== 'undefined' && window.__PROBE && (window.__SQ = window.__SQ || []).length < 60) window.__SQ.push({ at: this.fr, q0, t: +m.t.toFixed(2), q: fr.map(f => [f[0], f[1] ? 1 : 0]) }); if (typeof window !== 'undefined' && window.__PROBE && (window.__SIM = window.__SIM || []) && window.__SIM.length < 6 && ((m.node() === 1 && nxt === 2) || (m.node() === 3 && nxt === 12) || (m.node() === 13 && nxt === 1) || (m.node() === 2 && nxt === 3)) && this._dt) { const c = clone(m), traj = []; for (let f = 0; f < fr.length; f++) { const rr = fr[f][0], jj = fr[f][1]; if (jj) c.pressJump(); for (let s2 = 0; s2 < this._sub; s2++) c.step(this._dt / this._sub, rr); traj.push([+c.t.toFixed(2), +(c.theta * 57.29578).toFixed(1), c.onGear, +c.vel.x.toFixed(0), rr, jj ? 1 : 0, +c.pos.x.toFixed(1), +c.pos.y.toFixed(1), +c.vel.y.toFixed(0)]); } window.__SIM.push({ at: this.fr, t0: +m.t.toFixed(2), th0: +(m.theta * 57.29578).toFixed(1), traj }); } const out = this.scriptQ.shift(); if (out[1]) this.jcTap = this.fr; return out; }
     cmLog(m, k, nxt, fr) { if (typeof window === 'undefined' || !window.__PROBE || !window.__CM || window.__CM.length > 400) return; window.__CM.push({ k, t:+m.t.toFixed(2), nd:m.node(), og:m.onGear, ol:m.onLedge, th:+(m.theta*57.29578).toFixed(1), vx:+m.vel.x.toFixed(1), n:(nxt==null?this.committedTo:nxt), q:(fr==null?this.scriptQ.length:fr.length), ji:(fr?fr.findIndex(f=>f[1]):-1) }); }  // s1086: probe-only commit/drop/hold boundary log for the h12 trace
-    decide(m, dt, sub, rust) { this._dt = dt; this._sub = sub;  // s1094: stashed for commit()'s sim-vs-live trace
+    /* s1291b: decide() is now a wrapper. decideCore is the historical body (planner cascade,
+       waitPick, ingest). The wrapper validates the hint the core produced for EMPTY-q stands
+       by replaying THAT EXACT input on a clone: the s1288-s1289 guards replayed a guessed bare
+       hold (run=0) which slides off the wheel in ~0.15 s, while the live hold (waitPick's
+       counter-run) stands - the clone infidelity s1290 measured was the WRONG INPUT, not the
+       sim. Override only when the actual hint crushes or pins within the mesh cycle. */
+    decide(m, dt, sub, rust) {
+      if (this.legacy) return this.decideCore(m, dt, sub, rust);  // s1333: barrel harness pins on the fixed pre-strike-gate proxy
+      const qEmptyAtEntry = this.scriptQ.length === 0;
+      const out = this.decideCore(m, dt, sub, rust);
+      if (!qEmptyAtEntry || this.scriptQ.length > 0 || m.onGear < 0 || m.fell || m.crushed || m.pinned > 0) return out;
+      /* s1324: never override the stand ON the wind goal. The h10 __CM trace proved the
+         wrapper's own desperate fallback [0,true,2] is the no-commit jump emitter: the
+         pilot legally mounts the goal gear (g10 top), the core returns the hold, the
+         wrapper's 2.5 s clone replay of that hold goes bad (gear rotation slides the
+         stand), and the override kicks the pilot off with a jump that lands right back
+         on the goal, ~1 s forever, while rust eats the clock. Worse, the bounce blocks
+         the win itself: the pilot is AT the goal and never holds long enough to wind.
+         The stand is the win condition; trust the core there. */
+      if (m.node() === (this.realGoal >= 0 ? this.realGoal : this.goal)) return out;
+      const hor = Math.trunc(2.5/dt);
+      const c = clone(m); let bad = false; const wEsc = escSeed(m);
+      for (let f = 0; f < hor; f++) { if (out[1]) c.pressJump(); c.step(dt/sub, out[0]); if (wEsc) escTick(c, wEsc); if (c.crushed || c.pinned > 0) { bad = true; break; } if (c.fell) break; } // s1366: escapement-aware stand replay - the clone replay of a stand that spans an upcoming lock must model the freeze (a raw step() replay reads the wheels as still spinning through the lock and flags safe stands bad, which is what kept overriding the s1365 hold near the cue)
+      if (!bad) return out;
+      this.cmLog(m, 'sv', null, null);
+      /* s1293: the validator's own discovery IS a hazard. The stand the core chose dies in
+         replay, so record this live spot (gear-matched) into HAZ: with 0 real deaths the
+         dlog never fills and the search never learned the trap. Recording on override lets
+         the hazard-aware search reject trap-landing scripts before any death happens. */
+      if (m.onGear >= 0) { const hz2 = [m.pos.x, m.pos.y, m.onGear]; if (!HAZ.some(h3 => h3[2] === hz2[2] && (h3[0] - hz2[0]) * (h3[0] - hz2[0]) + (h3[1] - hz2[1]) * (h3[1] - hz2[1]) < 25)) HAZ.push(hz2); }
+      let best = null; const dhor = Math.trunc(1.3/dt);
+      for (const rr of [1,-1]) {
+        const c2 = clone(m); let ok = true;
+        for (let f = 0; f < dhor; f++) { c2.step(dt/sub, rr); if (wEsc) escTick(c2, wEsc); if (c2.fell || c2.crushed || c2.pinned > 0) { ok = false; break; } } // s1366: same escapement-awareness for the override walk replay
+        if (ok) { best = rr; break; }
+      }
+      if (best !== null) return [best, false, 0];
+      /* s1292: emergency relocation. The stand is lethal AND no walk direction survives
+         (h1 stall: bot dodged onto off-route gear 1, planner has no plan there, the bare
+         emergency jump only hops in place). Jump NOW to the first node a clone reaches
+         safely: leave this node, land on a different one, then stand 0.8 s without
+         fell/crush/pin. Goes through commit() so the s1291 hazard map still vetoes
+         landings on real death clusters. */
+      for (const run of [1, -1, 0]) {
+        const c3 = clone(m); c3.pressJump(); let left = false, land = null; const esc = escSeed(m);
+        for (let k = 0; k < 240; k++) {
+          for (let s2 = 0; s2 < sub; s2++) c3.step(dt / sub, run); escTick(c3, esc);
+          if (c3.fell || c3.crushed) break;
+          const n = c3.node();
+          if (n < 0) left = true;
+          else if (left || n !== m.node()) { land = n; break; }
+        }
+        if (land === null || land === m.node()) continue;
+        // s1361: the emergency lane obeys W2 too (never commit onto an og wheel with the release too close)
+        if (esc && m.gripRpm > 0 && land < m.gearPos.length && c3.escapOwn && Math.abs(m.train.rpm(land)) >= m.gripRpm && esc.p - esc.ph < 0.4) continue;
+        let ok = true;
+        for (let k = 0; k < Math.trunc(0.8/dt) && ok; k++) { for (let s2 = 0; s2 < sub; s2++) c3.step(dt/sub, run); if (c3.fell || c3.crushed || c3.pinned > 0) ok = false; }
+        if (ok) { const fr = [[run, true]]; for (let k2 = 0; k2 < 90; k2++) fr.push([run, false]); const cfr = this.commit(m, land, fr); if (cfr.length) return cfr; }
+      }
+      return [0, true, 2];
+    }
+    decideCore(m, dt, sub, rust) { this._dt = dt; this._sub = sub;  // s1094: stashed for commit()'s sim-vs-live trace
+      /* s1295: h1 ledge mount (s1294 enumeration). The ONLY survivable gear-2 mount is a
+         ledge launch: run toward the rim and jump after ~24-32 frames, landing at y~561
+         clear of the trap (y586). The normal search never enumerates from a clean ledge
+         stand, so when the pilot stands on any ledge with an empty queue, try these scripts
+         directly. Validated from the LIVE state (clone + replay) so commit() replays true;
+         the s1291 hazard map still vetoes at commit. */
+      if (!this.legacy && m.onGear < 0 && m.onLedge >= 0 && !this.scriptQ.length) {
+        // s1367: gate on the route actually wanting gear 2 next. The s1294 enumeration was
+        // built for h1's ledge mount, but it fired on ANY ledge stand with an empty queue -
+        // on h14 (The Locked Escapement) it fired from ledge 12 at every cue window whose
+        // phase let the clone transiently touch gear 2, and the live landing was gear 3
+        // (d1 stale-drop + esc rescue = 2 wasted cycles, ~17 s of the ledge-12 stall),
+        // starving the executor's real 12->4 hop (probe: commit at bot.js:246, s1295 site).
+        const escHour = !!(m.train && m.train.escap);  // s1367: the mount predates the escapement hours - on h14 it fired from ledge 12 at every cue window whose phase let the clone transiently touch gear 2 (ledge 12 is 175 px off gear 2, not adjacent), the live landing was gear 3 (d1 stale-drop + esc rescue = 2 wasted cycles, ~17 s of the ledge-12 stall), starving the executor's real 12->4 hop. Escapement hours route ledges through the executor + W1 hold instead; probe: commit at bot.js:246, the s1295 site.
+        for (const pre of (escHour ? [] : [24, 28, 32])) {
+          const fr = [];
+          for (let k = 0; k < pre; k++) fr.push([-1, false]);
+          fr.push([-1, true]);
+          for (let k = 0; k < 120; k++) fr.push([-1, false]);
+          const c = clone(m); let left = false, ok = true, land = -1; const esc = escSeed(m);
+          for (const frf of fr) { if (frf[1]) c.pressJump(); for (let s2 = 0; s2 < (this._sub || 1); s2++) c.step(dt / (this._sub || 1), frf[0]); escTick(c, esc); if (c.fell || c.crushed) { ok = false; break; } const n = c.node(); if (n < 0) left = true; else if (left && n === 2 && land < 0) land = 2; }
+          if (ok && land === 2) {
+            if (typeof process !== 'undefined' && process.env && process.env.S1295_DEBUG) console.log('S1295 t=' + (+m.t.toFixed(2)) + ' ledge=' + m.onLedge + ' endNode=' + c.node() + ' left=' + left + ' ok=' + ok);
+            const hit = this.commit(m, 2, fr); if (hit && hit.length) return hit;
+          }
+        }  // s1367: gate reverted, baseline commits; DEBUG logs each passing trial's final node
+      }
+      /* s1291: hazard map from REAL deaths. Ingest the page's dlog crush spots (world x/y,
+         gear-matched, deduped at r=5) into this.haz. Grounded in observed deaths, not clone
+         modeling: s1290 proved clone contact physics is unfaithful at the h1 mount, but
+         script-frame POSITIONS replay faithfully, so end-position checks are sound. */
+      if (typeof window !== 'undefined' && window.msState && window.msState.dlog) { const dl = window.msState.dlog; if (dl.length !== this._dlN) { for (let i = this._dlN || 0; i < dl.length; i++) { const d = dl[i]; if (d && d.cause === 'crushed') { const hz2 = [d.x, d.y, d.g]; if (dl.length < this._dlN) HAZ.length = 0; if (!HAZ.some(h3 => h3[2] === hz2[2] && (h3[0] - hz2[0]) * (h3[0] - hz2[0]) + (h3[1] - hz2[1]) * (h3[1] - hz2[1]) < 25)) HAZ.push(hz2); } } this._dlN = dl.length; } }
       if (typeof window !== 'undefined') { window.__DEC = window.__DEC || []; if (window.__PROBE && window.__DEC.length < 4000) window.__DEC.push([+m.t.toFixed(2), this.scriptQ.length, m.onGear, m.jumpCount|0, this.committedTo|0]); }  // s1141: probe-gated, now self-initializing
       if (typeof window !== 'undefined' && window.__SWEEP12 && !window.__SWEEP && m.onGear === 1) { const th = m.theta * 57.29578; if (th <= -147 && th >= -120) window.__SWEEP = { th0: Math.round(th), rows: sweep12(m, dt, sub) }; }  // s1087: one probe-only catch-window sweep from the first g1 stand
-      const __on = m.node() >= 0; if (__on && this.wasAir && this.scriptQ.length) { this.cmLog(m, 'd1', null, null); this.scriptQ.length = 0; this.committedTo = -1; } this.wasAir = !__on;  // s1078: stale hop scripts die at touchdown; replan from the real standing theta
+      const __on = m.node() >= 0;
+      /* s1325: drop the script tail at touchdown ONLY when the landing missed the committed
+         target. The h3 __SIM/__APPLY diff proved clone replay is byte-identical to live
+         through the whole 2->3 flight AND landing (both land g3 theta -146.9), so the
+         tail's hold frames are exactly as validated; the old unconditional d1 drop killed
+         the mount-hold one frame after a PERFECT landing, the replan from the edge theta
+         (-146.9, 57 deg off top, right at walkArc) found nothing (sg n=-1), and the pilot
+         slid off g3's rim back to g2, retrying the same hop forever while rust chewed. */
+      if (__on && this.wasAir && this.scriptQ.length && (this.legacy || m.node() !== this.committedTo)) { this.cmLog(m, 'd1', null, null); this.scriptQ.length = 0; this.committedTo = -1; } this.wasAir = !__on;  // s1078+s1325: stale hop scripts die at touchdown unless they landed on target
       this.fr++; if (m.jumpCount != null && this.jc >= 0 && m.jumpCount > this.jc && this.fr - this.jcTap > 8 && this.scriptQ.length) { this.cmLog(m, 'd2', null, null); this.scriptQ.length = 0; this.committedTo = -1; } if (m.jumpCount != null) this.jc = m.jumpCount;  // s1080: a jump fired >8 frames after the script's tap is a buffered drift jump eating the landing; drop the script
       if (this.scratch === null) this.scratch = clone(m);
       // s1011: tap-stomp. The s180 mechanic is the player's anti-chewer tool: riding a
@@ -164,6 +311,125 @@
         if (anySafe) return waitPick(m, dt, sub, m.node(), dt);
         return [0, true, 2];
       }
+      // s1360: escap over-grip stand policy (h14). Inside the lock rpmView reads 0, so the
+      // grip line opens and standing on a fast wheel is legal - ONLY until the release,
+      // when true rpm resumes and the fling guard fires (s1359 probe: 3 fling deaths).
+      // Own the whole over-grip-stand case here, BEFORE the s1288 stand guard whose 1.3 s
+      // replay horizon misreads a legal in-lock stand as fatal across the release.
+      const eL = (!this.legacy && m.train && m.train.escap) ? m.train.escap : null;
+      if (eL && m.onGear >= 0 && this.scriptQ.length === 0 && m.gripRpm > 0 && !m.fell && !m.crushed && m.pinned <= 0 && Math.abs(m.train.rpm(m.onGear)) >= m.gripRpm) {
+        const tRel = eL.p - eL.ph;  // seconds until the release
+        if (typeof window !== 'undefined') { (window.__W0 = window.__W0 || 0); window.__W0 = window.__W0 + 1; }
+        if (eL.ph >= eL.p - eL.lock && tRel < 1.4) {  // locked and the release is close: spend it on the exit
+          // Safe exits first along the planned path (forward beats backward), then the rest.
+          const nxtP = this.path[this.path.indexOf(m.onGear) + 1];
+          const safeNbs = movesFrom(m, m.onGear).filter(k => k >= m.gearPos.length || Math.abs(m.train.rpm(k)) < m.gripRpm);
+          safeNbs.sort((x, y) => (x === nxtP ? -1 : 0) - (y === nxtP ? -1 : 0));
+          let rescued = null;
+          const firstStand = this._escStand !== m.onGear;  // s1362: the first frame of an over-grip stand must sweep - the parity throttle skipped it, s1288's replay then read the legal stand as fatal and its blind jump burned the whole lock window
+          if ((this.fr & 1) === 0 || firstStand) {
+            this._escStand = m.onGear;
+            if (typeof window !== 'undefined') { window.__W0sweep = (window.__W0sweep || 0) + 1; window.__W0nbs = JSON.stringify(safeNbs); window.__W0fr = this.fr; }
+            for (const nb of safeNbs) {
+              for (const run of [1, -1, 0]) { for (const jump of [true, false]) { const fr = tryScript(m, nb, dt, sub, run, jump, run, 100000); if (fr.length) { rescued = [nb, fr]; break; } } if (rescued) break; }
+              if (rescued) break;
+              for (const pre of [6, 12, 24, 36, 48]) { for (const run of [1, -1]) { const fr = tryScript(m, nb, dt, sub, run, true, run, 100000, run, pre); if (fr.length) { rescued = [nb, fr]; break; } } if (rescued) break; }
+              if (rescued) break;
+            }
+          }
+          if (rescued) { this.cmLog(m, 'esc', rescued[0], rescued[1]); const cfr = this.commit(m, rescued[0], rescued[1]); if (cfr.length) return cfr; }
+          if (tRel < 0.3) return [0, true, 2];  // last throw: jump and hope before the fling
+          return [0, false, 0];  // s1362: hold the legal in-lock stand and let the sweep keep trying; falling through hands the frame to s1288, whose 1.3 s replay crosses the release and blind-jumps the pilot off a stand that was safe
+        }
+        // tRel >= 1.4: the stand still has margin; fall through to the normal executor
+      } else this._escStand = -1;
+      // s1365: escap safe-gear hold. A standing pilot on a SAFE wheel drifts with it
+      // (h14 gear 2: +0.63 rad/s) and exits the walkable arc (walkArc 1.0 around UP) in
+      // ~1.5-3 s; the s1288 guard's 1.3 s replay is shorter than that and both its walks
+      // exit the arc, so nothing saved the stand. Hold: proportional control around UP -
+      // coast while the drift carries the pilot toward the top, then walk/coast duty
+      // cycles that cancel the drift; every candidate is replay-validated frame by frame
+      // (alive, same wheel, inside the walk arc with margin) before it commits. Free
+      // window only, and never into the cue: the route belongs to the executor.
+      if (eL && m.onGear >= 0 && this.scriptQ.length === 0 && m.gripRpm > 0 && !m.fell && !m.crushed && m.pinned <= 0 && !this.legacy && Math.abs(m.train.rpm(m.onGear)) < m.gripRpm && eL.ph < eL.p - eL.lock - eL.cue) {
+        const ogNb = movesFrom(m, m.onGear).filter(k => k < m.gearPos.length && Math.abs(m.train.rpm(k)) >= m.gripRpm);
+        if (ogNb.length >= 2) {
+          const TAU = Math.PI * 2, UPa = -Math.PI / 2, wrap = a => ((a + Math.PI) % TAU + TAU) % TAU - Math.PI;
+          const off = wrap(m.theta - UPa);
+          const maxLen = Math.min(110, Math.floor(((eL.p - eL.lock - eL.cue) - eL.ph) / dt) - 2);
+          if (Math.abs(off) < 0.95 && maxLen >= 24) {
+            const rate = r => { const c = clone(m), sd = escSeed(m); for (let f2 = 0; f2 < 8 && !c.fell && !c.crushed; f2++) { for (let s3 = 0; s3 < sub; s3++) c.step(dt / sub, r); escTick(c, sd); } return c.fell || c.crushed ? null : (c.theta - m.theta) / (8 * dt); };
+            const rC = rate(0);
+            if (rC !== null && Math.abs(rC) > 0.05) {
+              const toward = wrap(UPa - m.theta);
+              let dApp = null, wApp = 0;
+              if (Math.sign(toward) === Math.sign(rC)) dApp = Math.abs(rC);
+              else for (const wr of [1, -1]) { const wR = rate(wr); if (wR === null) continue; const d = (Math.sign(toward) * 0.9 - rC) / (wR - rC); if (d > 0.1 && d < 0.9) { dApp = d * wR + (1 - d) * rC; wApp = wr; break; } }
+              if (dApp !== null) {
+                const hold = [];
+                const fA = Math.min(maxLen, Math.round(Math.min(Math.abs(off) / dApp, 1.4) / dt));
+                for (let f2 = 0; f2 < fA; f2++) hold.push([wApp, false]);
+                for (const wr of [1, -1]) {
+                  const wR = rate(wr); if (wR === null) continue;
+                  const d = -rC / (wR - rC);
+                  if (!(d > 0.06 && d < 0.9)) continue;
+                  const per = 17, wF = Math.max(1, Math.min(per - 2, Math.round(d * per)));
+                  while (hold.length < maxLen) { for (let f2 = 0; f2 < wF && hold.length < maxLen; f2++) hold.push([wr, false]); for (let f2 = 0; f2 < per - wF && hold.length < maxLen; f2++) hold.push([0, false]); }
+                  break;
+                }
+                if (hold.some(f2 => f2[0] !== 0)) {
+                  const c = clone(m), sd2 = escSeed(m); let ok = true;
+                  for (const fr of hold) { for (let s3 = 0; s3 < sub; s3++) c.step(dt / sub, fr[0]); escTick(c, sd2); if (c.fell || c.crushed || c.pinned > 0 || c.node() !== m.onGear || Math.abs(wrap(c.theta - UPa)) > 0.95) { ok = false; break; } }
+                  if (ok) { this.cmLog(m, 'hold', m.onGear, hold); const cf = this.commit(m, m.onGear, hold); if (cf.length) return cf; }
+                }
+              }
+            }
+          }
+        }
+      }
+      /* s1288: standing-spot pinch anticipation, EMPTY QUEUE ONLY. Hop trials validate
+         jumps; the stand/wait phase was unvalidated, so a pilot parked on a gear could
+         sit at a tooth-mesh crush point (h1 gear-2 loop: 18 identical crushes at one
+         world spot on the ~2.17 s mesh cycle, post-s1285 determinism). Replay the hold
+         forward over a 1.3 s window on a clone; if it dies, walk in whichever direction
+         survives the same window, else buffered jump (pin-guard fallback shape). Fires
+         only where the stand would actually die, so surviving hours are untouched. */
+      if (m.onGear >= 0 && this.scriptQ.length === 0 && !m.fell && !m.crushed && m.pinned <= 0 && !this.legacy && !(this.sgCool > this.fr)) {
+        const hor = Math.trunc(1.3/dt); let standBad = false; const gEsc = escSeed(m);
+        const c0 = clone(m);
+        for (let f = 0; f < hor; f++) { c0.step(dt/sub, 0); if (gEsc) escTick(c0, gEsc); if (c0.fell || c0.crushed || c0.pinned > 0) { standBad = true; break; } } // s1366: escapement-aware guard replay (same blind spot as the wrapper)
+        if (standBad) {
+          this.cmLog(m, 'sg', null, null);
+          let best = null;
+          for (const rr of [1,-1]) {
+            const c = clone(m); let ok = true;
+            for (let f = 0; f < hor; f++) { c.step(dt/sub, rr); if (gEsc) escTick(c, gEsc); if (c.fell || c.crushed || c.pinned > 0) { ok = false; break; } } // s1366: same escapement-awareness for the guard walk replay
+            if (ok) { best = rr; break; }
+          }
+          if (best !== null) { this.sgCool = this.fr + Math.trunc(0.5/dt); return [best, false, 0]; }
+          // s1364: escap hours sweep instead of blind-jumping into an unvalidated landing
+          // (h14: the blind jump off safe gear 2 at ~t9.5 landed in the og-3 mesh zone and
+          // died, respawn, every cycle). Try a reposition hop back onto the SAME gear at a
+          // safer theta first (validated flight + stable landing, same machinery as the W0
+          // sweep), then safe neighbours; the blind jump stays as the last resort and for
+          // shipped hours, which must not change.
+          if (eL) {
+            let rescued = null;
+            const raw = [m.onGear].concat(movesFrom(m, m.onGear).filter(k => k >= m.gearPos.length || Math.abs(m.train.rpm(k)) < m.gripRpm));
+            // s1368: sweep preference - after the same-gear hop, safe gears ABOVE (toward the goal) outrank gears below and ledges; stable within groups so movesFrom order still breaks ties
+            const nL = m.gearPos.length, cur = m.onGear;
+            const rank = k => k === cur ? 0 : (k < nL ? (k > cur ? 1 : 2) : 3);
+            const nbs = raw.slice().sort((a, b) => rank(a) - rank(b) || raw.indexOf(a) - raw.indexOf(b));
+            for (const nb of nbs) {
+              for (const run of [1, -1, 0]) { const fr = tryScript(m, nb, dt, sub, run, true, run, 100000); if (fr.length) { rescued = [nb, fr]; break; } }
+              if (rescued) break;
+            }
+            if (rescued) { this.cmLog(m, 'esc2', rescued[0], rescued[1]); const cfr = this.commit(m, rescued[0], rescued[1]); if (cfr.length) return cfr; }
+          }
+          this.sgCool = this.fr + 45;
+          return [0, true, 2];
+        }
+      }
       if (this.scriptQ.length) {
         const out = this.scriptQ.shift(); if (out[1]) this.jcTap = this.fr; return out;
       }
@@ -176,7 +442,7 @@
       // fling, nearest reachable first, then resume the real goal. -2 marks a re-pick.
       if (rust && rust.transplantKeepsChew && m.node() >= 0) {  // no routing mid-air (route() needs a node)
         const cur0 = m.node();
-        if (rust.transplants !== this.lastTransplants) { this.lastTransplants = rust.transplants; this.blocked = []; this.huntNode = -2; }  // s1011: ratios shift -> re-pick
+        if (rust.transplants !== this.lastTransplants) { this.lastTransplants = rust.transplants; this.blocked = []; this.huntNode = -2; this.edgeFail = {}; }  // s1011: ratios shift - s1305 resets edge memory too -> re-pick
         const chewers = rust.beetles.filter(b => !b.gone && b.state === 'alive' && b.chew > 0);
         const targetGone = this.huntNode === -2 || (this.huntNode >= 0 && !chewers.some(b => b.gear === this.huntNode));
         if (targetGone) {
@@ -199,6 +465,43 @@
       if (cur < 0 || cur === this.goal) return [0, false];
       const nxt = this.nextAfter(m, cur);
       if (nxt < 0) return [0, false];
+      // s1360: escap wait policy W1. From the cue window onward the lock opens the grip
+      // line mid-flight, so hops launched in the cue land frozen; BEFORE the cue the fast
+      // wheels are unlandable and the search can only churn (s1359: 386 identical HREJ
+      // refusals from gear 2 between windows). Hold on the safe stand, re-planning once
+      // per 2 s so a stale path self-heals between locks.
+      if (eL && this.scriptQ.length === 0 && (m.onGear >= 0 || m.onLedge >= 0) && m.gripRpm > 0 && nxt < m.gearPos.length && nxt !== cur && Math.abs(m.train.rpm(nxt)) >= m.gripRpm && eL.ph < eL.p - eL.lock - eL.cue) {  // s1361: the hold covers the ledge stand too - the s1361 re-plan routes through the start ledge, and an unsuppressed ledge sweep churned 12k target-1 refusals per window (T11 churn)
+        this.escWaitT = (this.escWaitT || 0) + dt;
+        if (this.escWaitT >= 2.0) { this.escWaitT = 0; this.plan(m, cur, this.goal); }
+        if (cur !== this.waitNode) { this.waitNode = cur; this.waitT = 0; }
+        this.waitT += dt;
+        return waitPick(m, dt, sub, cur, this.waitT);
+      }
+      this.escWaitT = 0;
+      // s1305: commit-failed edge gate. decide()'s touchdown clears (s1078/s1080) erase
+      // the failed commit before the search can see it, and the h3 bounce's real shape is
+      // 'landed on the target gear, could not hold it, fell back' - unattributable to the
+      // landed-short detector. The surviving signal is the SQ fact itself: the same
+      // directed edge re-committed inside 3 s (counted at commit()). After 3 strikes,
+      // re-plan around the edge if an alternate route exists; otherwise HOLD in a safe
+      // pose for 2 s and decay, so the hop is retried against a rotated phase instead of
+            // flailing at 1.13 s cycles until the clock seizes.
+      const ekS = cur + '>' + nxt;
+      if (!this.legacy && (this.edgeFail[ekS] || 0) >= 3) {
+        if (!this.blocked.includes(ekS)) {
+          const trialS = this.blocked.concat([ekS]);
+          if (route(m, cur, this.goal, trialS).length) {
+            this.blocked = trialS; this.plan(m, cur, this.goal); this.edgeFail[ekS] = 0; this.waitEdgeT = 0;
+            return [0, false];
+          }
+        }
+        // s1307: no alternate route - do NOT hold. Holding let h7's chewers eat while the
+        // pilot sat still (win at t54 -> jam loss at t47). Reset the count and fall
+        // through to the normal search; this throttles blocked-route probes to one per
+        // 3 bounce cycles instead of one per frame.
+        this.edgeFail[ekS] = 0; this.waitEdgeT = 0;
+      }
+      this.waitEdgeT = 0;
       // s1224: during a live pin, only accept search scripts whose clone sheds the pin.
       // The ride-out bisect showed a mesh pinch (h3 gear-3) holds theta to the crush
       // while a transient landing pin (h4 gear-9) releases as the wheel rotates; a
@@ -215,9 +518,15 @@
               if (fr.length) break;
             }
           }
-          if (fr.length) return this.commit(m, nxt, fr);
+          if (fr.length) { const cfr = this.commit(m, nxt, fr); if (cfr.length) return cfr; }
         }
       }
+      // s1361: a sweep that exhausts with zero committable candidates is an edge strike
+      // too (the s1305 gate only counted commit() calls, so an edge whose trials never
+      // pass accrued no strikes and the route never re-planned around it: h14 pinned the
+      // pilot on the start ledge while 11>1 failed in-trial every frame). Escap hours
+      // only; shipped-hour baselines must not move.
+      if (escSeed(m)) { const __pfS = this._pf = this._pf || {}; const __pfSF = __pfS[ekS] != null ? __pfS[ekS] : -9999; if (this.fr - __pfSF < 300) this.edgeFail[ekS] = (this.edgeFail[ekS] || 0) + 1; __pfS[ekS] = this.fr; }
       // s1083: mesh-chain hops need a long approach. Measured (tools/_s1082_sweep.py + _s1083_probe.py,
       // hour 12): from the pilot's real standing theta on gear 1 (~-137 deg) every immediate jump bounces
       // off gear 2's flank, but launching 20-60 deg further around (theta -117..-77) sticks - and riding
@@ -236,7 +545,7 @@
               fr2 = ts(m, nxt, dt, sub, run, true, -1, 100000, preRun, pre);
               if (fr2.length && this.handicap && !this.robust(m, nxt, dt, sub, run, preRun, pre, -1)) fr2 = [];
             }
-            if (fr2.length) return this.commit(m, nxt, fr2);
+            if (fr2.length) { const cfr = this.commit(m, nxt, fr2); if (cfr.length) return cfr; }
           }
         }
       }
@@ -260,15 +569,17 @@
       // jumping this frame lands on nxt.
       if (gearHop) {
         for (const run of [1, -1, 0]) {
-          const c = clone(m); c.pressJump(); let left = false, ok = false;
+          const c = clone(m); c.pressJump(); let left = false, ok = false; const esc = escSeed(m);
           for (let k = 0; k < 240; k++) {
-            for (let s2 = 0; s2 < sub; s2++) c.step(dt / sub, run);
+            for (let s2 = 0; s2 < sub; s2++) c.step(dt / sub, run); escTick(c, esc);
             if (c.fell || c.crushed) break;
             const n = c.node();
             if (n < 0) left = true;
-            else if (left || n !== m.node()) { if (n === nxt) ok = true; break; }
+            else if (left || n !== m.node()) { if (n === nxt) { if (esc) { let st = 0; while (st < 10) { for (let s2 = 0; s2 < sub; s2++) c.step(dt / sub, run); escTick(c, esc); if (c.fell || c.crushed || c.node() !== nxt) break; st++; } ok = st >= 10; } else ok = true; } break; }
           }
-          if (ok) { const fr = [[run, true]]; for (let k2 = 0; k2 < 90; k2++) fr.push([run, false]); return this.commit(m, nxt, fr); }
+          // s1361: the fast lane obeys W2 too - a tRel-0.2 og landing leaked through here in the T11 scratch
+          if (ok && esc && m.gripRpm > 0 && nxt < m.gearPos.length && c.escapOwn && Math.abs(m.train.rpm(nxt)) >= m.gripRpm && esc.p - esc.ph < 0.4) { if (typeof window !== 'undefined') { const _k = nxt + ':oglate'; (window.__HREJ = window.__HREJ || {})[_k] = (window.__HREJ[_k] || 0) + 1; } ok = false; }
+          if (ok) { const fr = [[run, true]]; for (let k2 = 0; k2 < 90; k2++) fr.push([run, false]); const cfr = this.commit(m, nxt, fr); if (cfr.length) return cfr; }
         }
       }
       // s1178: reposition executor. The launch band for a mesh-pair hop (tryMove sweep)

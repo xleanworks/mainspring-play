@@ -178,7 +178,7 @@
     // beetle, while riding its gear, clears it where it stands (no bounce).
     tapStomp(m, p) {
       for (let k = 0; k < this.beetles.length; k++) { const b = this.beetles[k];
-        if (this.mechGripRpm > 0 && m.onGear >= 0 && Math.abs(m.train.rpm(m.onGear)) >= this.mechGripRpm) return false;  // s218: no grip, no tap
+        if (this.mechGripRpm > 0 && m.onGear >= 0 && Math.abs(m.train.rpmView(m.onGear)) >= this.mechGripRpm) return false;  // s218: no grip, no tap; s1358: taps work during the lock
         if (b.state !== 'alive' || m.onGear !== b.gear) continue;
         if (Math.hypot(p.x - b.pos.x, p.y - b.pos.y) > this.tapReach) continue;
         b.state = 'stomped'; this.stomps++; if(typeof window!=='undefined'){window.__TRIP=window.__TRIP||[];if(window.__TRIP.length<600)window.__TRIP.push(['ts',+this.t.toFixed(2),b.gear]);} return true; }
@@ -195,7 +195,7 @@
   class Stomper {
     constructor(d, t, a, minRpm = 0) { this.drive = d; this.target = t; this.hitAngle = a; this.minRpm = minRpm; this.turnsPerShot = 0.5; this.reach = 0.55; this.progress = 0; this.shots = 0; this.hits = 0; this.sinceShot = 99; }
     step(dt, m, rust) {
-      this.sinceShot += dt; if (Math.abs(m.train.rpm(this.drive)) < this.minRpm) return 0; this.progress += Math.abs(m.train.rpm(this.drive)) / 60 * dt / this.turnsPerShot; let fired = 0;
+      this.sinceShot += dt; if (Math.abs(m.train.rpmView(this.drive)) < this.minRpm) return 0; this.progress += Math.abs(m.train.rpmView(this.drive)) / 60 * dt / this.turnsPerShot; let fired = 0;  // s1358: the drive pauses in the lock
       while (this.progress >= 1) {
         let targetK = -1;
         for (let k = 0; k < rust.beetles.length; k++) { const b = rust.beetles[k];
@@ -264,6 +264,7 @@
       for (const b of h.beetles) this.rust.add(b[0], b[1], b[2], b[3] || 0, b[4] || 0);
       this.rust.place(m);
       this.stompers = h.stompers.map((s) => new Stomper(s[0], s[1], s[2], s[3] || 0));
+      if (h.escap_period_s) this.escap = { p: h.escap_period_s, lock: h.escap_lock_s || 1.2, cue: h.escap_cue_s || 0.6, ph: 0 };  // s1358: the locked escapement, solo fields (h14 sketch, PLAN.md)
       if (h.wind_decay_s) this.windDecay = h.wind_decay_s;  // s195: hour ten's falling weight
       if (h.early_strike_s) { this.earlyStrike = h.early_strike_s; this.cockS = h.hammer_cock_s || 0; this.cocked = true; this.cockT = 0; this.shocks = 0; }  // s202: hour eleven's early-strike verb, THE RACK
       if (h.barrel_slots) {  // s215: hour twelve's chime drum, THE CARILLON
@@ -336,11 +337,19 @@
       // clock += dt * governor * ramp_mult(clock, clock_ramp); 1 + max(0,k) * max(0,c), so
       // hours one to twelve (clock_ramp 0) stay byte-identical.
       const m = this.mech, g = this.train, lv = this.lv;
-      m.step(dt, runDir, !!this.writeReq || (runDir === 0 && m.onGear === this.barrelGear)); this.rust.step(dt, m);
+      // s1358: the locked escapement solo (h14 sketch). Each period the train locks for
+      // lock seconds: gears stop (rpmView reads 0, so the mechanic can run and land on
+      // fast wheels), rust and stompers pause, and the strike countdown keeps running.
+      // A cue window telegraphs the lock just before it (escapCue, for the renderer).
+      const esc = this.escap;
+      let frozen = false, cue = false;
+      if (esc) { esc.ph += dt; if (esc.ph >= esc.p) esc.ph -= esc.p; const lockStart = esc.p - esc.lock; frozen = esc.ph >= lockStart; cue = esc.ph >= lockStart - esc.cue && esc.ph < lockStart; }
+      g.escapFrozen = frozen; g.escapPhase = esc ? esc.ph : -1; this.escapFrozen = frozen; this.escapCue = cue; if (esc && g.escap !== esc) g.escap = esc;  // s1359: the train carries the escap clock so trial replays can advance an honest copy
+      m.step(dt, runDir, !!this.writeReq || (runDir === 0 && m.onGear === this.barrelGear)); if (!frozen) this.rust.step(dt, m);  // s1358: chew pauses in the lock
       // s218/s229: the grip line flings the mechanic off the wheel (rim speed + outward
       // push), never a silent fell: the old fell here froze the body at its respawn point
       // (last_safe, the same fast wheel) with deaths at 0. A real fall still counts via _die.
-      if (this.mechGripRpm > 0 && m.onGear >= 0 && !m.fell && !this.writeReq && Math.abs(m.train.rpm(m.onGear)) >= this.mechGripRpm) {
+      if (this.mechGripRpm > 0 && m.onGear >= 0 && !m.fell && !this.writeReq && Math.abs(m.train.rpmView(m.onGear)) >= this.mechGripRpm) {  // s1358: rpmView - no fling in the lock
         const sv = m.surfaceVelocity(m.onGear, m.theta);
         m.vel = { x: sv.x + Math.cos(m.theta) * 90, y: sv.y + Math.sin(m.theta) * 90 };
         m.airCarry = sv.x; m.onGear = -1; m.coyote = m.coyoteTime;
@@ -356,8 +365,8 @@
             if (this.rainMarked) { this.rainMarked = false; this.rainPending = false; this.rainRetake = 0.3; this.slips++; this.writeReq = null; this.writeT = 0; }  // s889: the wet slip, the RAIN_RETAKE_S window opens
             else { const free = this.slots.findIndex((x) => x === null); this.slots[free] = { beat: this.writeReq.beat, act: this.writeReq.act, fired: false }; this.written++; this.writeReq = null; this.writeT = 0; } } }
       }
-      for (const s of this.stompers) s.step(dt, m, this.rust);
-      if (g.idlerChild >= 0) { const f0 = g.idlerFactor; g.stepIdler(dt); if (g.idlerFactor !== f0) this.rate = lv.clockRate(g); }
+      if (!frozen) for (const s of this.stompers) s.step(dt, m, this.rust);  // s1358: stompers pause in the lock
+      if (g.idlerChild >= 0 && !frozen) { const f0 = g.idlerFactor; g.stepIdler(dt); if (g.idlerFactor !== f0) this.rate = lv.clockRate(g); }  // s1358: the idler ramp pauses in the lock
       this.clock = Math.max(0, this.clock + dt * governorRate(this.h, this.rate) * rampMult(this.clock, this.h.clock_ramp || 0)); this.t += dt;
       if (this.earlyStrike && !this.cocked) { this.cockT += dt * governorRate(this.h, this.rate); if (this.cockT + 1e-9 >= this.cockS) this.cocked = true; }  // s202: the hammer lifts again on clock time
       this.fireSlots();  // s215: the drum plays its due pins
