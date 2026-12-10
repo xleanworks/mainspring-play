@@ -53,13 +53,18 @@
     if (typeof window !== 'undefined' && window.__PROBE && i === 2) { const key = out.join(',') + '@' + Math.floor(m.t / 3); if (!(window.__MFSET = window.__MFSET || new Set()).has(key)) { window.__MFSET.add(key); (window.__MF = window.__MF || []).push([+m.t.toFixed(2), i, out.join(',')]); } }  // s1364: probe-only adjacency recording for gear 2
     return out;
   }
+  // s1537: max route hop for the rest pick/plan; 0 caps nothing
+  const REST_HOP = 120;
+  // s1537: center position of a route node (gear center or ledge center), for hop-length caps.
+  function npos(m, n) { if (n < m.gearPos.length) return m.gearPos[n]; const L = m.ledges[n - m.gearPos.length]; return { x: L.x + L.w / 2, y: L.y + L.h / 2 }; }
+  function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }  // s1539: helper for the REST_HOP BFS cap (used only when maxHop > 0)
   // s1011: blocked - directed edges the executor could not land (see Bot.decide); the
   // router plans around them. Empty by default, so shipped hours keep their baseline paths.
-  function route(m, start, to, blocked = []) {
+  function route(m, start, to, blocked = [], maxHop = 0) {
     if (m.train && m.train.escap) m.train.escapFrozen = m.train.escap.ph >= m.train.escap.p - m.train.escap.lock;  // s1359: route always reads live lock truth, never a trial's leftover flag
     const __cue = !!(m.train && m.train.escap && m.train.escap.ph >= m.train.escap.p - m.train.escap.lock - m.train.escap.cue && m.train.escap.ph < m.train.escap.p - m.train.escap.lock);  // s1363: in the cue a jump launched now lands after the lock freezes the wheels, so og nodes are routeable again (the oglate check still gates every real trial)
     const prev = new Map([[start, -1]]), q = [start], __rej = [];
-    while (q.length) { const n = q.shift(); if (n === to) break; for (const k of movesFrom(m, n)) { if (blocked.includes(n + '>' + k)) { __rej.push([n, k, 'blk']); continue; } if (!prev.has(k)) { if (m.gripRpm > 0 && k < m.gearPos.length && k !== start && !__cue && Math.abs(m.train.rpmView(k)) >= m.gripRpm) { __rej.push([n, k, +Math.abs(m.train.rpmView(k)).toFixed(1)]); continue; } prev.set(k, n); q.push(k); } } }  // s229: the grip line - a fast wheel is no route node (start exempt)
+    while (q.length) { const n = q.shift(); if (n === to) break; for (const k of movesFrom(m, n)) { if (blocked.includes(n + '>' + k)) { __rej.push([n, k, 'blk']); continue; } if (!prev.has(k)) { if (maxHop > 0 && dist(npos(m, n), npos(m, k)) > maxHop) { continue; } if (m.gripRpm > 0 && k < m.gearPos.length && k !== start && !__cue && Math.abs(m.train.rpmView(k)) >= m.gripRpm) { __rej.push([n, k, +Math.abs(m.train.rpmView(k)).toFixed(1)]); continue; } prev.set(k, n); q.push(k); } } }  // s229: the grip line - a fast wheel is no route node (start exempt)
     if (!prev.has(to)) { if (typeof window !== 'undefined' && window.__PROBE) { window.__PREJ = window.__PREJ || []; if (window.__PREJ.length < 100) window.__PREJ.push([+m.t.toFixed(2), start, to, __rej.slice(0, 24)]); } return []; }
     const out = [to]; while (prev.get(out[0]) >= 0) out.unshift(prev.get(out[0]));
     return out;
@@ -138,14 +143,16 @@
   }
   class Bot {
     // s1010: keeps-chew hunt state (hour five's coupling): see decide().
-    constructor(opts) { this.legacy = !!(opts && opts.legacy); this.path = []; this.goal = -1; this.scriptQ = []; this.committedTo = -1; this.jc = -1; this.jcTap = -99; this.fr = 0; this.commits = 0; this.handicap = false; this.reactFrames = 12; this.marginFrames = 2; this.scratch = null; this.waitNode = -1; this.waitT = 0; this.huntNode = -2; this.realGoal = -1; this.lastTransplants = -1; this.blocked = []; this.blockedAlways = false; this.wasAir = false; this.tapT = 0; this.tapNow = false; this.tapBeetle = null; this.failF = 0; this.rerouteCd = 0; this.edgeFail = {}; this.lastEk = null; this.lastEkFr = -9999; this.waitEdgeT = 0; }  // s1305: repeated-commit bounce memory  // s1267: s233 stale-path reroute counters  // s1011: -2 = need a pick, -1 = hunt ended; tap state, see decide()  // s1011: blocked-hop memory, see decide()
-    plan(m, start, to) { const __ok0 = route(m, start, to, this.blocked); let __ok = __ok0, __fb = 0; if (!__ok.length && this.blocked.length) { __ok = route(m, start, to, []); if (__ok.length) { this.blocked = []; this.huntNode = -2; __fb = 1; } } if (typeof window !== 'undefined' && window.__DC && window.__DC.length < 800) window.__DC.push(['p', +m.t.toFixed(2), start, to, __ok.length > 0 ? 1 : 0, __ok.length, __fb]); if (typeof window !== 'undefined') { window.__PLOG=window.__PLOG||[]; if(window.__PLOG.length<200)window.__PLOG.push(['p', +m.t.toFixed(2), start, to, __ok.length > 0 ? 1 : 0, __ok.length, __fb]); } this.goal = to; this.path = __ok; this.lastLen = __ok.length; return __ok.length > 0; }
+    constructor(opts) { this.legacy = !!(opts && opts.legacy); this.phaseFn = (opts && opts.phase) || null; this.path = []; this.goal = -1; this.scriptQ = []; this.committedTo = -1; this.jc = -1; this.jcTap = -99; this.fr = 0; this.commits = 0; this.handicap = false; this.reactFrames = 12; this.marginFrames = 2; this.scratch = null; this.waitNode = -1; this.waitT = 0; this.huntNode = -2; this.realGoal = -1; this.lastTransplants = -1; this.blocked = []; this.blockedAlways = false; this.wasAir = false; this.tapT = 0; this.tapNow = false; this.tapBeetle = null; this.failF = 0; this.rerouteCd = 0; this.edgeFail = {}; this.lastEk = null; this.lastEkFr = -9999; this.waitEdgeT = 0; this.restNode = -1; }  // s1305: repeated-commit bounce memory  // s1267: s233 stale-path reroute counters  // s1011: -2 = need a pick, -1 = hunt ended; tap state, see decide()  // s1011: blocked-hop memory, see decide()
+    plan(m, start, to, maxHop = 0) { const __ok0 = route(m, start, to, this.blocked, maxHop); let __ok = __ok0, __fb = 0; if (!__ok.length && this.blocked.length) { __ok = route(m, start, to, [], maxHop); if (__ok.length) { this.blocked = []; this.huntNode = -2; __fb = 1; } } if (typeof window !== 'undefined' && window.__DC && window.__DC.length < 800) window.__DC.push(['p', +m.t.toFixed(2), start, to, __ok.length > 0 ? 1 : 0, __ok.length, __fb]); if (typeof window !== 'undefined') { window.__PLOG=window.__PLOG||[]; if(window.__PLOG.length<200)window.__PLOG.push(['p', +m.t.toFixed(2), start, to, __ok.length > 0 ? 1 : 0, __ok.length, __fb]); } this.goal = to; this.path = __ok; this.lastLen = __ok.length; return __ok.length > 0; }
     nextAfter(m, cur) {
       let k = this.path.indexOf(cur);
       if (k < 0) {
         // the GDScript scratch clone shares the live layout arrays; JS re-layout swaps them, so refresh
         const s = this.scratch; s.gearPos = m.gearPos; s.gearR = m.gearR; s.ledges = m.ledges;
-        const r = route(s, cur, this.goal, this.blocked); if (r.length < 2) return -1; this.path = r; k = 0;
+        let tgt = this.goal, cap = 0;
+        if (this.restNode >= 0 && m.restAfterWind && m.wound) { tgt = this.restNode; cap = REST_HOP; }  // s1535: while resting, the rebuild aims at the perch, not the goal; s1537: capped
+        const r = route(s, cur, tgt, this.blocked, cap); if (r.length < 2) return -1; this.path = r; k = 0;
       }
       return k + 1 < this.path.length ? this.path[k + 1] : -1;
     }
@@ -235,7 +242,8 @@
          stand, so when the pilot stands on any ledge with an empty queue, try these scripts
          directly. Validated from the LIVE state (clone + replay) so commit() replays true;
          the s1291 hazard map still vetoes at commit. */
-      if (!this.legacy && m.onGear < 0 && m.onLedge >= 0 && !this.scriptQ.length) {
+      const restingPerch = this.restNode >= 0 && m.restAfterWind && m.wound && m.onLedge >= 0 && m.gearPos.length + m.onLedge === this.restNode;  // s1536: resting on the perch is terminal - the mount blocks below treat any ledge stand as a launch pad and cycle the wound mech off the count (GD core/bot.gd s1536)
+      if (!this.legacy && m.onGear < 0 && m.onLedge >= 0 && !this.scriptQ.length && !restingPerch) {
         // s1367: gate on the route actually wanting gear 2 next. The s1294 enumeration was
         // built for h1's ledge mount, but it fired on ANY ledge stand with an empty queue -
         // on h14 (The Locked Escapement) it fired from ledge 12 at every cue window whose
@@ -282,11 +290,23 @@
       // Gated on keeps-chew so shipped hours keep their measured baselines; widening it
       // to all hours means re-verifying the h1-h4 legs first.
       this.tapNow = false; this.tapBeetle = null;
-      if (rust && rust.transplantKeepsChew) {
+      if (rust && (rust.transplantKeepsChew || m.rat || m.mustClear)) {  // s1490: ratchet hours (h18) need the stomp too - the tower must survive to the strike  // s1531: h19's must_clear flag opens the same tap
         this.tapT += dt;
         if (this.tapT >= 0.25 && m.onGear >= 0) {
-          const b = rust.beetles.find(b2 => b2.state === 'alive' && b2.chew > 0 && b2.gear === m.onGear);
+          const b = rust.beetles.find(b2 => b2.state === 'alive' && (b2.chew > 0 || !!m.rat || !!m.mustClear) && b2.gear === m.onGear);  // s1490: ratchet hours carry ring-fillers (chew 0) - the tap keys on the ring there
           if (b) { this.tapNow = true; this.tapBeetle = b; this.tapT = 0; }
+        }
+      }
+      // s1490: walk toward an out-of-reach chewer on this wheel (h18 scope). The tap
+      // fires on a cadence but only lands within tap_reach; a beetle on the far side of
+      // the rim would softlock the hunt. Walk the rim toward it on script-free frames;
+      // the tap machinery above handles the kill once it is inside reach.
+      if (rust && (m.rat || m.mustClear) && m.onGear >= 0 && this.scriptQ.length === 0 && !m.fell && !m.crushed && m.pinned <= 0 && !this.legacy) {
+        const bw = rust.beetles.find(b3 => b3.state === 'alive' && (b3.chew > 0 || !!m.rat || !!m.mustClear) && b3.gear === m.onGear);
+        if (bw && bw.pos && (Math.hypot(bw.pos.x - m.pos.x, bw.pos.y - m.pos.y) > 11)) {
+          const TAU2 = Math.PI * 2, wrap2 = a2 => ((a2 + Math.PI) % TAU2 + TAU2) % TAU2 - Math.PI;
+          const d2 = wrap2(Math.atan2(bw.pos.y - m.pos.y, bw.pos.x - m.pos.x) - m.theta);
+          if (Math.abs(d2) > 0.06) return [d2 > 0 ? 1 : -1, false, 0];
         }
       }
       /* s1122+s1169+s1224: pin guard hoisted ABOVE the script branch, QUEUED SCRIPTS ONLY
@@ -347,6 +367,17 @@
       // (h14 gear 2: +0.63 rad/s) and exits the walkable arc (walkArc 1.0 around UP) in
       // ~1.5-3 s; the s1288 guard's 1.3 s replay is shorter than that and both its walks
       // exit the arc, so nothing saved the stand. Hold: proportional control around UP -
+      // s1490: the pawl bail (h18). While the mech actively drains grip on the ratchet
+      // wheel and the pool falls under a quarter, the first replay-validated safe exit
+      // wins: an empty pool slips the mech off (the s218 fling, a real fall). Runs are
+      // ordered with-grain first: theta follows the spin's sign, so run = dir rides free.
+      if (m.rat && m.onGear === m.rat.gear && m.ratAgainst > 0 && m.ratFrac < 0.25 && this.scriptQ.length === 0 && !m.fell && !m.crushed && m.pinned <= 0 && !this.legacy) {
+        const nb2 = movesFrom(m, m.onGear).filter(k => k >= m.gearPos.length || Math.abs(m.train.rpm(k)) < m.gripRpm);
+        for (const nb of nb2) for (const run of [m.rat.dir || 1, -(m.rat.dir || 1), 0]) {
+          const fr = tryScript(m, nb, dt, sub, run, true, run, 100000);
+          if (fr.length) { this.cmLog(m, 'ratb', nb, fr); const cfr = this.commit(m, nb, fr); if (cfr.length) return cfr; }
+        }
+      }
       // coast while the drift carries the pilot toward the top, then walk/coast duty
       // cycles that cancel the drift; every candidate is replay-validated frame by frame
       // (alive, same wheel, inside the walk arc with margin) before it commits. Free
@@ -461,10 +492,61 @@
           }
         }
       }
+      // s1490: the must-clear hunt (h18, under the ratchet flag). A chewer whose rust
+      // ring fills inside the horizon must die first: plan to its wheel, the s1011 tap
+      // machinery does the stomp on arrival, the real goal resumes after. h18's gear-1
+      // ring (24 s) is inside the 26 s horizon at the start, so the hunt opens at once.
+      if (rust && (m.rat || m.mustClear) && m.onGear >= 0) {
+        const ms = rust.beetles.filter(b4 => !b4.gone && b4.state === 'alive' && (b4.chew > 0 || !!m.rat || !!m.mustClear) && (1 - b4.rust) * b4.rustTime < 26);
+        if (ms.length && this.realGoal < 0) this.realGoal = this.goal;
+        if (this.realGoal >= 0) {
+          const tg = this.huntNode === -2 || (this.huntNode >= 0 && !ms.some(b4 => b4.gear === this.huntNode));
+          if (tg) {
+            let pick = -1, best = 1e9;
+            for (const b4 of ms) { if (b4.gear === m.onGear) continue; const r = route(m, m.onGear, b4.gear, this.blocked); if (r.length >= 2 && r.length < best) { best = r.length; pick = b4.gear; } }
+            if (pick !== this.huntNode) {
+              this.huntNode = pick < 0 ? -1 : pick;
+              if (pick >= 0) this.plan(m, m.onGear, pick);
+              else { const g2 = this.realGoal; this.realGoal = -1; this.plan(m, m.onGear, g2); }
+            }
+          }
+        }
+      }
+      // s1531: post-wind rest (h19's counterpoise). A wound mech's weight on a turning
+      // gear drags the escapement count 6 beats/s, so once the key is wound the pilot
+      // leaves the goal wheel for the nearest reachable ledge and rests there till the
+      // strike. Gated on m.restAfterWind (count hours only) so h1-h18 routes stand.
+      if (m.restAfterWind && m.wound && m.onGear >= 0 && this.scriptQ.length === 0 && !m.fell && !m.crushed && m.pinned <= 0 && !this.legacy) {
+        const cur0 = m.node();
+        if (cur0 === this.goal && this.restNode < 0) {
+          let pick = -1, best = 1e9;
+          for (let L = m.gearPos.length; L < m.gearPos.length + m.ledges.length; L++) {
+            const r = route(m, cur0, L, this.blocked, REST_HOP);  // s1537: try_move claims long leaps (h19: 8->13 ~180 px) the executor mis-lands, so BFS routes short hops only
+            if (r.length >= 2 && r.length < best) { best = r.length; pick = L; }
+          }
+          this.restNode = pick;
+        }
+        if (this.restNode >= 0 && cur0 !== this.restNode) this.plan(m, cur0, this.restNode, REST_HOP);  // s1537
+      }
       const cur = m.node();
       if (cur < 0 || cur === this.goal) return [0, false];
+      if (this.restNode >= 0 && m.restAfterWind && m.wound && cur === this.restNode) return [0, false];  // s1535: resting is terminal - a stale goal path through the perch must not drag the wound mech back onto the gears
       const nxt = this.nextAfter(m, cur);
       if (nxt < 0) return [0, false];
+      // s1388: the slipping cog hold (h16). When the next hop is the phase gear and the
+      // cog is ghost or warn, the landing is not standable: hold the safe stand and
+      // re-plan once per 2 s (same shape as the escapement hold), instead of
+      // committing into a fall. warn counts: a hop launched in the last 0.8 s of the
+      // solid window can land on the ghost.
+      const sph = this.phaseFn && this.phaseFn();
+      if (sph && sph.gear === nxt && (sph.ghost || sph.warn) && this.scriptQ.length === 0 && (m.onGear >= 0 || m.onLedge >= 0) && nxt !== cur) {
+        this.phWaitT = (this.phWaitT || 0) + dt;
+        if (this.phWaitT >= 2.0) { this.phWaitT = 0; this.plan(m, cur, this.goal); }
+        if (cur !== this.waitNode) { this.waitNode = cur; this.waitT = 0; }
+        this.waitT += dt;
+        return waitPick(m, dt, sub, cur, this.waitT);
+      }
+      this.phWaitT = 0;
       // s1360: escap wait policy W1. From the cue window onward the lock opens the grip
       // line mid-flight, so hops launched in the cue land frozen; BEFORE the cue the fast
       // wheels are unlandable and the search can only churn (s1359: 386 identical HREJ
@@ -490,8 +572,10 @@
       if (!this.legacy && (this.edgeFail[ekS] || 0) >= 3) {
         if (!this.blocked.includes(ekS)) {
           const trialS = this.blocked.concat([ekS]);
-          if (route(m, cur, this.goal, trialS).length) {
-            this.blocked = trialS; this.plan(m, cur, this.goal); this.edgeFail[ekS] = 0; this.waitEdgeT = 0;
+          let tgt2 = this.goal, cap2 = 0;
+          if (this.restNode >= 0 && m.restAfterWind && m.wound) { tgt2 = this.restNode; cap2 = REST_HOP; }  // s1535/s1537: rest owns navigation
+          if (route(m, cur, tgt2, trialS, cap2).length) {
+            this.blocked = trialS; this.plan(m, cur, tgt2); this.edgeFail[ekS] = 0; this.waitEdgeT = 0;
             return [0, false];
           }
         }

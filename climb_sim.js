@@ -5,6 +5,8 @@
 (function (root) {
   const TAU = Math.PI * 2;
   const MSM = (typeof module !== 'undefined' && module.exports) ? require('./mechanic.js') : root.MSM;
+  const MSP = (typeof module !== 'undefined' && module.exports) ? require('./pend.js') : root.MSP;
+  const MRT = (typeof module !== 'undefined' && module.exports) ? require('./ratchet.js') : root.MRT;
   const fromAngle = (a) => ({ x: Math.cos(a), y: Math.sin(a) });
   const fposmod = (v, m) => ((v % m) + m) % m;
   class ClimbRust {
@@ -60,7 +62,7 @@
       return { left: best.left, x: p.x, y: p.y, gear: pb.gear, wave: 1 + companions, gears };  // s214: the landing gear, the drum's forecast read
     }
     place(m) { for (const b of this.beetles) if (b.state === 'alive') b.pos = this.rimPos(m, b); }
-    step(dt, m) {
+    step(dt, m, phase) {
       this.t += dt;
       const wrS = this.waveRespawnS(); // s190b
       for (let k = 0; k < this.beetles.length; k++) {
@@ -115,7 +117,7 @@
           b.vel = { x: sv.x * 1.4 + o.x * 160, y: sv.y * 1.4 + o.y * 160 }; continue;
         }
         if (this.stompedBy(m, b)) { b.state = 'stomped'; this.stomps++; if(typeof window!=='undefined'){window.__TRIP=window.__TRIP||[];if(window.__TRIP.length<600)window.__TRIP.push(['st',+this.t.toFixed(2),b.gear]);} m.vel = { x: m.vel.x, y: -m.jumpSpeed * this.bounce }; continue; }
-        if (b.chew > 0 && this.jammedBy < 0) {
+        if (b.chew > 0 && this.jammedBy < 0 && !(phase && phase.ghost && phase.gear === b.gear)) {  // s1386: a chewer on the ghost cog has nothing to bite
           b.chewT += dt;
           while (b.chewT >= b.chew && this.jammedBy < 0 && this.t - this.lastBiteT >= this.minBiteGap) {
             b.chewT -= b.chew; m.train.setTeeth(b.gear, m.train.teeth[b.gear] - 1); b.bites++; this.bites++;  // s1263: the engine keeps beetle bites even above the grip line (the slide is the cost); the s1156 bite-revert was a JS-only divergence
@@ -265,6 +267,11 @@
       this.rust.place(m);
       this.stompers = h.stompers.map((s) => new Stomper(s[0], s[1], s[2], s[3] || 0));
       if (h.escap_period_s) this.escap = { p: h.escap_period_s, lock: h.escap_lock_s || 1.2, cue: h.escap_cue_s || 0.6, ph: 0 };  // s1358: the locked escapement, solo fields (h14 sketch, PLAN.md)
+      this.pend = MSP.pendCfg(h); this.pendPh = 0; this.pendState = null; this.pendKills = 0; this.pendShoves = 0;  // s1477: hour seventeen's great pendulum, wired into the sim (PLAN.md h17)
+      this.rat = MRT.ratchetCfg(h); this.ratPool = h.ratchet_grip_pool || 100; this.ratGrip = this.ratPool; this.ratAgainst = 0; this.ratSlips = 0; this.ratState = null;  // s1486: hour eighteen's ratchet, wired into the sim (PLAN.md h18)
+      if (this.rat) m.rat = this.rat;  // s1490: the pilot reads the ratchet off the mech (bot.js policy hook)
+      m.mustClear = !!h.must_clear;  // s1531: h19's flag opens the pilot's must-clear hunt
+      m.restAfterWind = !!h.count_target;  // s1531: count hours tell the pilot to rest off the gears after the wind
       if (h.wind_decay_s) this.windDecay = h.wind_decay_s;  // s195: hour ten's falling weight
       if (h.early_strike_s) { this.earlyStrike = h.early_strike_s; this.cockS = h.hammer_cock_s || 0; this.cocked = true; this.cockT = 0; this.shocks = 0; }  // s202: hour eleven's early-strike verb, THE RACK
       if (h.barrel_slots) {  // s215: hour twelve's chime drum, THE CARILLON
@@ -272,8 +279,18 @@
         this.pinWriteS = h.pin_write_s || 2.0; this.writeT = 0; this.writeReq = null; this.written = 0; this.firedLog = []; this.writeAborts = { fell: 0, crushed: 0, left: 0 }; }
         this.rainActive = false; this.rainPending = false; this.rainMarked = false; this.rainRetake = -1; this.rainAfterS = 8.0; this.slips = 0; this.retakes = 0; if (h.storm === 'rain') { this.rainActive = true; this.rainPending = true; }  // s889: storm nights v1, RAIN (mirror of core/drum.gd)
       this.rate = 1; this.clock = 0; this.wound = false; this.seenBites = 0; this.result = 'running'; this.t = 0; this.lapGain = 0; this.lapLaps = 0; this.wind = 0;
+      this.count = 0; this.loadT = 0; this.loadBeats = 0; if (h.count_target) { this.countTarget = h.count_target; this.loadBeats = h.load_beats_s || 6; }  // s1530: hour nineteen's counterpoise
+      this.phase = this.phaseState(0);  // s1386: the slipping cog (hour sixteen solo)
     }
     relayout() { const lay = MSM.layOut(this.lv, this.train), m = this.mech; m.gearPos = lay.pos; m.gearR = lay.r; if (m.onGear >= 0) m.pos = m.rim(m.onGear, m.theta); }
+    phaseState(clock) {  // s1386: the cycle runs on CLOCK time, not wall time, so the speed levers shrink the safe windows
+      const pg = this.h.phase_gear;
+      if (pg == null) return null;
+      const per = this.h.phase_period_s || 6.0, duty = this.h.phase_duty || 0.6, warnS = this.h.phase_warn_s || 0.8;
+      const cyc = ((clock % per) + per) % per, solidLen = duty * per;
+      const ghost = cyc >= solidLen;
+      return { gear: pg, ghost, warn: !ghost && (solidLen - cyc) <= warnS, cyc: +cyc.toFixed(3), solidLen: +solidLen.toFixed(3) };
+    }
     tapCurrent() {
       const m = this.mech, g = this.train, lv = this.lv, i = m.onGear, opts = this.h.options;
       if (i < 0 || g.parent[i] < 0) return -1;
@@ -282,7 +299,14 @@
       if (k < 0) { cand.push(lv.teeth[i]); for (const o of opts) if (o !== lv.teeth[i]) cand.push(o); }
       else for (let s = 1; s < opts.length; s++) cand.push(opts[(k + s) % opts.length]);
       const rpmPre = Math.abs(g.rpm(i));  // s1052: captured pre-tap for the predictive tap guard
-      for (const c of cand) { g.setTeeth(i, c); this.relayout(); if (overlaps(m, g).length === 0) break; g.setTeeth(i, old); this.relayout(); }
+      // s1472: RELATIVE overlap guard. h15's baseline layout already violates the
+      // clearance test (g0 vs ledge 0 by ~2px of margin), so an absolute
+      // "overlaps() must be empty" guard refused EVERY remesh on EVERY gear, dead
+      // level. Refuse only a candidate that introduces an overlap the baseline
+      // does not already have; the pre-existing pair is not the tapper's fault.
+      const bad0 = overlaps(m, g);
+      const has = (arr, pair) => arr.some(q => q[0] === pair[0] && String(q[1]) === String(pair[1]));
+      for (const c of cand) { g.setTeeth(i, c); this.relayout(); if (overlaps(m, g).every(pr => has(bad0, pr))) break; g.setTeeth(i, old); this.relayout(); }
       // s1263: the s1052 predictive tap guard removed - the engine's remesh tap (dump_bot.gd
       // tap_current, and the game's own) has NO grip refusal; the tap lands and the grip
       // throws the tapper in the mechanic step. The s218 "no grip, no tap" refusal lives on
@@ -345,15 +369,25 @@
       let frozen = false, cue = false;
       if (esc) { esc.ph += dt; if (esc.ph >= esc.p) esc.ph -= esc.p; const lockStart = esc.p - esc.lock; frozen = esc.ph >= lockStart; cue = esc.ph >= lockStart - esc.cue && esc.ph < lockStart; }
       g.escapFrozen = frozen; g.escapPhase = esc ? esc.ph : -1; this.escapFrozen = frozen; this.escapCue = cue; if (esc && g.escap !== esc) g.escap = esc;  // s1359: the train carries the escap clock so trial replays can advance an honest copy
-      m.step(dt, runDir, !!this.writeReq || (runDir === 0 && m.onGear === this.barrelGear)); if (!frozen) this.rust.step(dt, m);  // s1358: chew pauses in the lock
+      m.step(dt, runDir, !!this.writeReq || (runDir === 0 && m.onGear === this.barrelGear)); if (!frozen) this.rust.step(dt, m, this.phase);  // s1358: chew pauses in the lock; s1386: and on the ghost cog
       // s218/s229: the grip line flings the mechanic off the wheel (rim speed + outward
       // push), never a silent fell: the old fell here froze the body at its respawn point
       // (last_safe, the same fast wheel) with deaths at 0. A real fall still counts via _die.
+      if (this.rat && m.onGear === this.rat.gear && !m.fell && !m.crushed && m.respawnWait <= 0 && !frozen) {  // s1486: the ratchet - riding WITH the spin is the free ride (theta already follows the gear); WALKING against it drains grip over the ramp, and an empty pool slips you off (the s218 fling, a real fall)
+        const om = m.omega(this.rat.gear), r = m.gearR[this.rat.gear];
+        const against = Math.max(0, -Math.sign(om || 1) * (runDir * m.runSpeed / r)) * r;  // px/s fought against the belt: 0 riding or still, runSpeed walking into it
+        if (against > 0.5) { this.ratAgainst += dt; this.ratGrip -= MRT.gripDrag(this.rat, this.ratAgainst) * dt;
+          if (this.ratGrip <= 0) { const svx = m.surfaceVelocity(this.rat.gear, m.theta); m.vel = { x: svx.x + Math.cos(m.theta) * 90, y: svx.y + Math.sin(m.theta) * 90 }; m.airCarry = svx.x; m.onGear = -1; m.coyote = m.coyoteTime; this.ratSlips++; this.ratAgainst = 0; this.ratGrip = this.ratPool; this.ratState = null; }
+          else this.ratState = { against: +against.toFixed(1), grip: +this.ratGrip.toFixed(1), frac: +(this.ratGrip / this.ratPool).toFixed(3) };
+        } else { this.ratAgainst = 0; this.ratGrip = Math.min(this.ratPool, this.ratGrip + dt * this.ratPool / 10); this.ratState = { against: 0, grip: +this.ratGrip.toFixed(1), frac: +(this.ratGrip / this.ratPool).toFixed(3) }; }
+      } else if (this.rat && !frozen) { this.ratAgainst = 0; this.ratGrip = Math.min(this.ratPool, this.ratGrip + dt * this.ratPool / 10); this.ratState = null; }
+      if (this.rat) { m.ratFrac = this.ratState ? this.ratState.frac : this.ratGrip / this.ratPool; m.ratAgainst = this.ratAgainst; }  // s1490: live grip frac + drain flag for the pilot
       if (this.mechGripRpm > 0 && m.onGear >= 0 && !m.fell && !this.writeReq && Math.abs(m.train.rpmView(m.onGear)) >= this.mechGripRpm) {  // s1358: rpmView - no fling in the lock
         const sv = m.surfaceVelocity(m.onGear, m.theta);
         m.vel = { x: sv.x + Math.cos(m.theta) * 90, y: sv.y + Math.sin(m.theta) * 90 };
         m.airCarry = sv.x; m.onGear = -1; m.coyote = m.coyoteTime;
       }
+      if (this.phase && this.phase.ghost && m.onGear >= 0 && m.onGear === this.h.phase_gear && !m.fell && !m.crushed) { m.onGear = -1; m.coyote = 0; }  // s1386: the cog is gone underfoot: fall through, no coyote re-land
       if (this.rust.spreadDirty) { this.rust.spreadDirty = false; this.relayout(); this.rate = lv.clockRate(g); }
       if (this.rust.bites !== this.seenBites) { this.seenBites = this.rust.bites; this.relayout(); this.rate = lv.clockRate(g); }
       if (this.rainActive && this.rainRetake > 0) { this.rainRetake -= dt; if (this.rainRetake <= 0) this.rainRetake = -1; }  // s889: the retake window ticks down even with no write in flight
@@ -368,6 +402,21 @@
       if (!frozen) for (const s of this.stompers) s.step(dt, m, this.rust);  // s1358: stompers pause in the lock
       if (g.idlerChild >= 0 && !frozen) { const f0 = g.idlerFactor; g.stepIdler(dt); if (g.idlerFactor !== f0) this.rate = lv.clockRate(g); }  // s1358: the idler ramp pauses in the lock
       this.clock = Math.max(0, this.clock + dt * governorRate(this.h, this.rate) * rampMult(this.clock, this.h.clock_ramp || 0)); this.t += dt;
+      this.phase = this.phaseState(this.clock);
+      if (this.pend && !frozen) {  // s1477: the great pendulum - phase accumulates on CLOCK time, so the speed levers swing it harder (PLAN.md h17: period = base / clock rate)
+        const cfg = this.pend, mult = governorRate(this.h, this.rate) * rampMult(this.clock, this.h.clock_ramp || 0);
+        this.pendPh += dt * mult;
+        const ang = cfg.arcRad * Math.sin(TAU * this.pendPh / cfg.basePeriod);
+        const pivot = m.gearPos[cfg.gear] || m.gearPos[0];
+        const bob = MSP.bobPos(pivot, ang, cfg);
+        const alive = !(m.fell || m.crushed || m.respawnWait > 0);
+        if (alive && MSP.bobHits(bob, m.pos, cfg.bobR, 6)) {
+          if (cfg.kill) { m.die(true); this.pendKills++; }
+          else { const dx = m.pos.x - bob.x, dy = m.pos.y - bob.y, d = Math.hypot(dx, dy) || 1; m.vel = { x: dx / d * 260, y: dy / d * 260 - 60 }; this.pendShoves++; }
+        }
+        const warn = alive ? MSP.warnLookahead(cfg, this.pendPh, mult, pivot, m.pos, m.vel, this.h.pend_warn_s || 0.9) : false;  // s1482: motion-aware
+        this.pendState = { angle: +ang.toFixed(4), pos: bob, warn, period: +(cfg.basePeriod / Math.max(mult, 0.05)).toFixed(3), ahead: MSP.sweepAhead(cfg, this.pendPh, mult, this.h.pend_cue_s || 1.6) };  // s1484: time-to-strike cue rides the state
+      }
       if (this.earlyStrike && !this.cocked) { this.cockT += dt * governorRate(this.h, this.rate); if (this.cockT + 1e-9 >= this.cockS) this.cocked = true; }  // s202: the hammer lifts again on clock time
       this.fireSlots();  // s215: the drum plays its due pins
       if (this.rust.seized()) this.result = 'rust';
@@ -376,12 +425,14 @@
           if (m.onGear === lv.goal) { this.wind = Math.min(1, this.wind + dt / 2.0); this.wound = true; }  // s195: the probe's strict fill, 2 s to full
           else { this.wind = Math.max(0, this.wind - dt * this.rate / this.windDecay); this.wound = this.wind > 0; }  // the drain follows the live clock rate
         } else if (!this.wound && m.onGear === lv.goal) this.wound = true;
+        m.wound = this.wound;  // s1531: the pilot reads the wound flag for the post-wind rest
+        if (this.countTarget) { this.count += 10 * this.rate * dt - (m.onGear >= 0 ? this.loadBeats : 0) * dt; if (m.onGear >= 0) this.loadT += dt; }  // s1530: the escapement counts 10 beats/s at the shipped 6 rpm; a mech standing on a turning gear drags it
         const hm = lv.handMin ?? -1, hh = lv.handHour ?? -1; let hs = 'running';
         if (hm >= 0 && hh >= 0) { this.lapGain = advanceLap(this.lapGain, dt, g, hm, hh);
           const lt = lapTick(this.lapGain, this.lapLaps, this.clock, this.h.hour_seconds, this.wound);
           this.lapLaps = lt.laps; hs = lt.state; }
         else if (!(this.earlyStrike && this.clock >= this.h.hour_seconds && this.rust.beetles.some((b) => b.state === 'alive' && b.chew > 0))) hs = hourState(this.clock, this.h.hour_seconds, this.wound);  // s203: on a chewed train the strike hangs (the hammer can't fall through a jaw) until the fronts are clear
-        if (hs !== 'running') this.result = hs; }
+        if (hs !== 'running') this.result = (hs === 'won' && this.countTarget && this.count < this.countTarget) ? 'short' : hs; }  // s1530: a wound strike over a short count rings flat
     }
   }
   const api = { ClimbRust, Stomper, overlaps, hourState, advanceLap, lapTick, governorRate, Hour };
